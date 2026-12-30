@@ -13,7 +13,7 @@ import (
 type BackupRepo struct {
 	ID             string   `json:"id"`
 	Kind           string   `json:"kind"`
-	URI            string   `json:"uri"`
+	URI            string   `json:"-"` // can hold a password; answers carry it masked
 	PasswordSecret string   `json:"-"`
 	EnvKeys        []string `json:"env_keys,omitempty"`
 	CreatedAt      string   `json:"created_at"`

@@ -24,7 +24,7 @@ const (
 // is logged but never propagated, so it can't take down a collection cycle.
 func (g *Service) emit(c store.GraphChange) {
 	if err := g.st.InsertGraphChange(c); err != nil {
-		g.warn("drift: record change", "type", c.ChangeType, "kind", c.Kind, "label", c.Label, "err", err)
+		g.warn("drift: record change", "type", c.ChangeType, "kind", c.Kind, "label", c.MaskedLabel(), "err", err)
 	}
 }
 
@@ -56,7 +56,7 @@ func (g *Service) recordNodeChange(ts, source, kind, nk, id string, prior *store
 // edgeLabel renders a human "srcKind/srcNK → dstKind/dstNK" reference,
 // falling back to raw ids when an endpoint can't be resolved.
 func (g *Service) edgeLabel(srcID, dstID string) string {
-	return g.entityRef(srcID) + " → " + g.entityRef(dstID)
+	return g.entityRef(srcID) + store.EdgeArrow + g.entityRef(dstID)
 }
 
 func (g *Service) entityRef(id string) string {

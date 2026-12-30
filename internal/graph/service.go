@@ -32,7 +32,7 @@ func (g *Service) warn(msg string, args ...any) {
 func (g *Service) UpsertNode(ts, kind, naturalKey, source string, attrs any) (string, error) {
 	prior, readErr := g.st.EntityByKey(kind, naturalKey)
 	if readErr != nil {
-		g.warn("drift: read prior entity", "kind", kind, "natural_key", naturalKey, "err", readErr)
+		g.warn("drift: read prior entity", "kind", kind, "natural_key", store.MaskKey(kind, naturalKey), "err", readErr)
 	}
 	id, err := g.st.UpsertEntity(ts, kind, naturalKey, source, attrs)
 	if err != nil {

@@ -702,8 +702,8 @@ components:
       properties:
         id: { type: string }
         kind: { type: string, enum: [restic, borg, kopia] }
-        uri: { type: string }
-        display_uri: { type: string, description: The address with embedded credentials masked }
+        uri: { type: string, description: "The address, with a password in it shown as [REDACTED]" }
+        display_uri: { type: string, description: Same as uri }
         env_keys: { type: array, items: { type: string } }
         created_at: { type: string, format: date-time }
         status:
@@ -727,7 +727,7 @@ components:
       properties:
         id: { type: string }
         kind: { type: string, description: "Host, Container, ComposeProject, Volume, BindMount, Network, Endpoint, BackupRepo, BackupSnapshot, Service, …" }
-        natural_key: { type: string }
+        natural_key: { type: string, description: "For a repository and its snapshots it holds the address, with a password in it shown as [REDACTED]; refer to an entity by its id" }
         source: { type: string, description: "Which collector or actor produced it" }
         attrs: { type: object }
         first_seen: { type: string }

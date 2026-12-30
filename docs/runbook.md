@@ -15,6 +15,12 @@ Each export is a small directory containing three files:
 | `runbook.md` | The same content as Markdown, for reading and version control | `/api/v1/runbook/exports/{id}/download` |
 | `graph.json` | The machine-readable entity graph, so the runbook's claims can be re-derived without Refloat | `/api/v1/runbook/exports/{id}/graph` |
 
+A password written into a repository's address
+(`rest:https://user:password@host/`) appears as `[REDACTED]` in all three
+files. Keep it in your password manager: a restore needs it, and the
+runbook does not hold it. An export keeps the text it was made with, so
+one that shows such a password has to be deleted from `<data>/exports`.
+
 ## Print / PDF
 
 Refloat does **not** bundle a headless browser: it can't live in a

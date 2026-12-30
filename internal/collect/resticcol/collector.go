@@ -56,7 +56,8 @@ func NewWithLister(st *store.Store, g *graph.Service, box *secret.Box, log *slog
 	return New(st, g, box, func(string) (backup.Lister, error) { return l, nil }, log)
 }
 
-// NaturalKey names a repository in the graph: "<kind>/<uri>".
+// NaturalKey names a repository in the graph: "<kind>/<uri>". The address
+// is as stored; store.MaskKey gives the form to show.
 func NaturalKey(row store.BackupRepo) string { return kindOf(row) + "/" + row.URI }
 
 func kindOf(row store.BackupRepo) string {
@@ -191,7 +192,7 @@ func (c *Collector) record(row store.BackupRepo, began time.Time, snaps []backup
 
 	ts := store.Now()
 	source := kindOf(row) + ":" + row.ID
-	displayURI := secret.SanitizeValue(row.URI)
+	displayURI := secret.MaskAddress(row.URI)
 
 	sort.Slice(snaps, func(i, j int) bool { return snaps[i].Time.After(snaps[j].Time) })
 

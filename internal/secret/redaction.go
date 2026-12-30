@@ -29,9 +29,14 @@ var redactionSubstrings = []string{
 	"SALT",
 }
 
-// urlCredRe matches the password part of URL userinfo
-// (scheme://user:password@host) in connection strings.
-var urlCredRe = regexp.MustCompile(`(://[^/\s:@]+):([^@/\s]+)@`)
+var (
+	// urlUserRe matches an address up to the colon after its user, which
+	// may be empty.
+	urlUserRe = regexp.MustCompile(`://(?:[^/\s:@\[][^/\s:@]*)?:`)
+	// urlPortRe matches a port and what ends it. An @ further on belongs
+	// to the path or the query.
+	urlPortRe = regexp.MustCompile(`^\d{1,5}[/?#]`)
+)
 
 // IsSensitiveName reports whether an environment-variable, label, or
 // config-field name looks like it holds a secret.
@@ -49,7 +54,55 @@ func IsSensitiveName(name string) bool {
 // harmless values: typically DSNs like postgres://user:pw@db:5432/app
 // under a name ("DATABASE_URL") the name-based list does not catch.
 func SanitizeValue(value string) string {
-	return urlCredRe.ReplaceAllString(value, "${1}:"+Redacted+"@")
+	var out strings.Builder
+	for {
+		loc := urlUserRe.FindStringIndex(value)
+		if loc == nil {
+			out.WriteString(value)
+			return out.String()
+		}
+		out.WriteString(value[:loc[1]])
+		value = value[loc[1]:]
+		if n := passwordLen(value); n > 0 {
+			out.WriteString(Redacted)
+			value = value[n:]
+		}
+	}
+}
+
+// passwordLen returns the length of the URL password text starts with, 0
+// for none. A password may hold separators that were not encoded, so it
+// ends at the last @ before a space, the next address or, once past the
+// first @, a quote or an angle bracket.
+func passwordLen(text string) int {
+	if urlPortRe.MatchString(text) {
+		return 0
+	}
+	if i := strings.IndexAny(text, " \t\r\n\v\f"); i >= 0 {
+		text = text[:i]
+	}
+	if i := strings.Index(text, "://"); i >= 0 {
+		text = text[:i]
+	}
+	first := strings.Index(text, "@")
+	if first < 0 {
+		return 0
+	}
+	if i := strings.IndexAny(text[first:], "\"'`<>"); i >= 0 {
+		text = text[:first+i]
+	}
+	return strings.LastIndex(text, "@")
+}
+
+// MaskAddress masks the password in a string that is one address, up to
+// its last @ whatever stands before it.
+func MaskAddress(addr string) string {
+	loc := urlUserRe.FindStringIndex(addr)
+	at := strings.LastIndex(addr, "@")
+	if loc == nil || at <= loc[1] || urlPortRe.MatchString(addr[loc[1]:]) {
+		return addr
+	}
+	return addr[:loc[1]] + Redacted + addr[at:]
 }
 
 // sensitiveWord matches a name containing one of the patterns.

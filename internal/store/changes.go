@@ -3,7 +3,12 @@
 
 package store
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/aimd54/refloat/internal/secret"
+)
 
 // GraphChange is one recorded drift event: an entity or edge that
 // appeared, changed, or disappeared during a collection cycle. Rows are
@@ -20,6 +25,33 @@ type GraphChange struct {
 	RefID      string          `json:"ref_id,omitempty"`
 	Detail     json.RawMessage `json:"detail,omitempty"`
 	CreatedAt  string          `json:"created_at"`
+}
+
+// EdgeArrow separates the two ends in an edge's label.
+const EdgeArrow = " → "
+
+// MaskedLabel returns the label fit to be shown, as MaskKey does.
+func (c GraphChange) MaskedLabel() string {
+	if c.ObjectType != "edge" {
+		return MaskKey(c.Kind, c.Label)
+	}
+	ends := strings.Split(c.Label, EdgeArrow)
+	if len(ends) != 2 {
+		return secret.MaskAddress(c.Label)
+	}
+	for i, end := range ends {
+		if kind, key, ok := strings.Cut(end, "/"); ok {
+			ends[i] = kind + "/" + MaskKey(kind, key)
+		}
+	}
+	return strings.Join(ends, EdgeArrow)
+}
+
+// MarshalJSON writes the masked label.
+func (c GraphChange) MarshalJSON() ([]byte, error) {
+	type plain GraphChange
+	c.Label = c.MaskedLabel()
+	return json.Marshal(plain(c))
 }
 
 func (s *Store) InsertGraphChange(c GraphChange) error {

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/aimd54/refloat/internal/secret"
 )
 
 type Entity struct {
@@ -20,6 +22,23 @@ type Entity struct {
 	FirstSeen  string          `json:"first_seen"`
 	LastSeen   string          `json:"last_seen"`
 	DeletedAt  *string         `json:"deleted_at,omitempty"`
+}
+
+// MarshalJSON masks the password that the address in a repository's key
+// can hold: entities leave the store as JSON only in answers and exports.
+func (e Entity) MarshalJSON() ([]byte, error) {
+	type plain Entity
+	e.NaturalKey = MaskKey(e.Kind, e.NaturalKey)
+	return json.Marshal(plain(e))
+}
+
+// MaskKey returns a natural key fit to be shown. A snapshot's key is its
+// repository's followed by "@<snapshot-id>".
+func MaskKey(kind, key string) string {
+	if at := strings.LastIndex(key, "@"); kind == "BackupSnapshot" && at >= 0 {
+		return secret.MaskAddress(key[:at]) + key[at:]
+	}
+	return secret.MaskAddress(key)
 }
 
 // UpsertEntity inserts or refreshes an entity identified by (kind,

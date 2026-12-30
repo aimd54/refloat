@@ -69,3 +69,43 @@ func TestSanitizeText(t *testing.T) {
 		}
 	}
 }
+
+func TestURLCredentials(t *testing.T) {
+	const r = Redacted
+	for _, c := range []struct{ in, want string }{
+		{"http://bob:pw@h/x", "http://bob:" + r + "@h/x"},
+		{"http://bob:p@TAIL@h/x", "http://bob:" + r + "@h/x"},
+		{"http://bob:p/TAIL@h/x", "http://bob:" + r + "@h/x"},
+		{"http://bob:p?a#TAIL@h/x", "http://bob:" + r + "@h/x"},
+		{"http://bob:p@a/TAIL@h/x", "http://bob:" + r + "@h/x"},
+		{"redis://:PW@h:6379/0", "redis://:" + r + "@h:6379/0"},
+		{"http://bob:" + r + "@h/x", "http://bob:" + r + "@h/x"},
+		// Text around the address survives.
+		{"open http://bob:pw@h/x failed, mail admin@example.com", "open http://bob:" + r + "@h/x failed, mail admin@example.com"},
+		{`{"url":"http://bob:pw@h/x","mail":"admin@example.com"}`, `{"url":"http://bob:` + r + `@h/x","mail":"admin@example.com"}`},
+		{"amqp://a:b@h1,amqp://c:d@h2", "amqp://a:" + r + "@h1,amqp://c:" + r + "@h2"},
+		{"http://h1:x,http://c:d@h2", "http://h1:x,http://c:" + r + "@h2"},
+		// No password: a port, a tag, a user alone, an IPv6 host.
+		{"http://registry:5000/app@sha256:abc", "http://registry:5000/app@sha256:abc"},
+		{"http://h:8080?to=me@example.com", "http://h:8080?to=me@example.com"},
+		{"ssh://borg@h:22/./laptop@home", "ssh://borg@h:22/./laptop@home"},
+		{"http://[::1]:8080/a@b", "http://[::1]:8080/a@b"},
+		{"docker://h/app:1.0@sha256:abc", "docker://h/app:1.0@sha256:abc"},
+		{"http://bob:@h/x", "http://bob:@h/x"},
+	} {
+		if got := SanitizeValue(c.in); got != c.want {
+			t.Errorf("SanitizeValue(%q) = %q; want %q", c.in, got, c.want)
+		}
+	}
+	for _, c := range []struct{ in, want string }{
+		{"rest:http://bob:p \"TAIL@h/x", "rest:http://bob:" + r + "@h/x"},
+		{"rest:http://bob:p://TAIL@h/x", "rest:http://bob:" + r + "@h/x"},
+		{"rest:http://nas:8000/alice@laptop", "rest:http://nas:8000/alice@laptop"},
+		{"/backups/a:b@c", "/backups/a:b@c"},
+		{"sftp:bob@h:/x", "sftp:bob@h:/x"},
+	} {
+		if got := MaskAddress(c.in); got != c.want {
+			t.Errorf("MaskAddress(%q) = %q; want %q", c.in, got, c.want)
+		}
+	}
+}

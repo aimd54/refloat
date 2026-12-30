@@ -16,7 +16,8 @@ import (
 
 type repoResponse struct {
 	store.BackupRepo
-	DisplayURI string     `json:"display_uri"`
+	URI        string     `json:"uri"`         // masked
+	DisplayURI string     `json:"display_uri"` // same as URI
 	Status     repoStatus `json:"status"`
 }
 
@@ -37,7 +38,8 @@ const backupCollector = "restic"
 func (s *Server) toRepoResponse(r store.BackupRepo) (repoResponse, error) {
 	// URIs can embed credentials (rest:https://user:pw@host/); never
 	// echo them back unmasked.
-	resp := repoResponse{BackupRepo: r, DisplayURI: secret.SanitizeValue(r.URI)}
+	masked := secret.MaskAddress(r.URI)
+	resp := repoResponse{BackupRepo: r, URI: masked, DisplayURI: masked}
 	last, err := s.st.RepoStatus(r.ID)
 	if err != nil {
 		return resp, err

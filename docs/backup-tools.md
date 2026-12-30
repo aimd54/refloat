@@ -22,7 +22,12 @@ own process.
 Credentials for remote storage, such as `AWS_ACCESS_KEY_ID` and
 `AWS_SECRET_ACCESS_KEY` for S3, `B2_KEY_ID` and `B2_KEY` for B2, or
 `BORG_RSH` for an ssh key, go in the repository's extra environment
-(`env` in `POST /api/v1/repos`). They are stored encrypted too.
+(`env` in `POST /api/v1/repos`). They are stored encrypted too. For a
+restic REST server, use `RESTIC_REST_USERNAME` and
+`RESTIC_REST_PASSWORD` there rather than `rest:https://user:password@host/`:
+the address itself is stored as given. Refloat shows a password in it as
+`[REDACTED]`, up to the last `@` of the address, so an `@` in the path
+of such an address hides the host too.
 
 Refloat reads a new repository right away and shows the outcome beside
 it: the number of snapshots, or the error the tool gave, with

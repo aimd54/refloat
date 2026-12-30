@@ -20,6 +20,7 @@ import (
 	"github.com/aimd54/refloat/internal/graph"
 	"github.com/aimd54/refloat/internal/mapping"
 	"github.com/aimd54/refloat/internal/score"
+	"github.com/aimd54/refloat/internal/secret"
 	"github.com/aimd54/refloat/internal/store"
 )
 
@@ -192,8 +193,8 @@ func (gen *Generator) Generate(now time.Time) (*Doc, error) {
 		return nil, err
 	}
 	for _, r := range repos {
-		repoURIs[r.ID] = r.URI
-		doc.Emergency.BackupLocations = append(doc.Emergency.BackupLocations, r.URI)
+		repoURIs[r.ID] = secret.MaskAddress(r.URI)
+		doc.Emergency.BackupLocations = append(doc.Emergency.BackupLocations, repoURIs[r.ID])
 	}
 	sort.Strings(doc.Emergency.BackupLocations)
 
@@ -263,7 +264,7 @@ func (gen *Generator) loadRecentChanges(doc *Doc) error {
 }
 
 func changeRow(c store.GraphChange) ChangeRow {
-	row := ChangeRow{When: c.CreatedAt[:10], Type: c.ChangeType, Kind: c.Kind, Label: c.Label}
+	row := ChangeRow{When: c.CreatedAt[:10], Type: c.ChangeType, Kind: c.Kind, Label: c.MaskedLabel()}
 	if len(c.Detail) > 0 {
 		var d struct {
 			Fields []string `json:"fields"`

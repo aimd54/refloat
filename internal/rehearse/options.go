@@ -42,7 +42,7 @@ type Options struct {
 	MaxScratchGB int           // restored-data budget in GiB; 0 = the L4 default (20)
 	Keep         bool          // keep the workspace (store, evidence) instead of deleting it
 	JSON         bool          // print one JSON object instead of the text report
-	Env          []string      // process environment (os.Environ()), read for toolVars and backend credentials
+	Env          []string      // process environment (os.Environ()), read for toolVars, backend credentials and Docker TLS
 }
 
 // kind is the repository kind of the run.

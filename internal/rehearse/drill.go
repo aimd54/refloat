@@ -57,13 +57,19 @@ func loadProbes(dir string) (*probe.Library, error) {
 // rehearseDrill runs one L4 drill synchronously. --drill-host becomes
 // the default runner's host (settings key drill.runner); the backup
 // tool still runs here and streams into that engine.
-func rehearseDrill(ctx context.Context, ws *workspace, svc store.Service, opts Options, probes *probe.Library, log *slog.Logger) (*store.DrillRun, error) {
-	if opts.DrillHost != "" {
-		if err := ws.st.PutSetting("drill.runner", map[string]string{"docker_host": opts.DrillHost}); err != nil {
+func rehearseDrill(ctx context.Context, ws *workspace, svc store.Service, opts Options, target dockerEndpoint, probes *probe.Library, log *slog.Logger) (*store.DrillRun, error) {
+	if target.host != "" {
+		if err := ws.st.PutSetting("drill.runner", map[string]string{"docker_host": target.host}); err != nil {
 			return nil, err
 		}
 	}
-	runner, err := drill.NewDockerRunner(opts.DrillHost)
+	var runner *drill.DockerRunner
+	var err error
+	if target.certDir != "" {
+		runner, err = drill.NewDockerRunnerTLS(target.host, target.certDir)
+	} else {
+		runner, err = drill.NewDockerRunner(target.host)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("drill host: %w", err)
 	}
@@ -81,6 +87,7 @@ func rehearseDrill(ctx context.Context, ws *workspace, svc store.Service, opts O
 	}
 	engine := drill.NewEngine(ws.st, ws.g, ws.box, nopBus{}, ws.dir, log)
 	engine.SetProbes(probes)
+	engine.SetLocalCertDir(target.certDir)
 	engine.SetProgress(func(step, detail, errText string) {
 		if errText != "" {
 			log.Warn("drill "+step, "detail", detail, "err", errText)

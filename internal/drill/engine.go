@@ -46,6 +46,9 @@ type Engine struct {
 	tools    *tools.Opener
 	progress func(step, detail, errText string)
 
+	// localCertDir holds the TLS files of the default runner; "" = no TLS.
+	localCertDir string
+
 	// serverErrorGrace is how long a generic L4 check lets an app answer
 	// with server errors before it fails.
 	serverErrorGrace time.Duration
@@ -90,6 +93,11 @@ func (e *Engine) SetNotifier(n Notifier) { e.notifier = n }
 // SetProbes attaches the probe library used by L3 spec checks and, at
 // L4 in v0.2, restore order and readiness.
 func (e *Engine) SetProbes(lib *probe.Library) { e.probes = lib }
+
+// SetLocalCertDir makes the default runner connect over TLS with the
+// ca.pem, cert.pem and key.pem in dir. Its host must be tcp://. Named
+// runner profiles and the orphan cleanup of Start are not affected.
+func (e *Engine) SetLocalCertDir(dir string) { e.localCertDir = dir }
 
 // SetProgress streams every evidence step as it is recorded, already
 // scrubbed of secrets (refloat rehearse prints them). nil = silent.

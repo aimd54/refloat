@@ -6,6 +6,7 @@ package dockercol
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -30,6 +31,21 @@ func newDockerClient(host string) (Client, error) {
 		opts = append(opts, client.FromEnv)
 	}
 	cli, err := client.New(opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &dockerClient{cli: cli}, nil
+}
+
+// NewTLSClient connects to a tcp:// host over TLS. certDir holds ca.pem,
+// the only authority trusted for the server, and the client certificate
+// in cert.pem and key.pem; a missing file is an error.
+func NewTLSClient(host, certDir string) (Client, error) {
+	cli, err := client.New(
+		client.WithHost(host),
+		client.WithTLSClientConfig(filepath.Join(certDir, "ca.pem"), filepath.Join(certDir, "cert.pem"), filepath.Join(certDir, "key.pem")),
+		client.WithAPIVersionFromEnv(),
+	)
 	if err != nil {
 		return nil, err
 	}

@@ -20,13 +20,21 @@ import (
 // turns the project's containers into the service to rehearse. The
 // collector sees the whole engine (it has no filter); only containers
 // labelled with the project join the service, which is all L4 reads.
-func observe(ctx context.Context, ws *workspace, opts Options, log *slog.Logger) (store.Service, []store.Entity, error) {
-	if opts.SourceHost != "" {
-		if err := ws.st.PutSetting("collector.docker", map[string]string{"host": opts.SourceHost}); err != nil {
+func observe(ctx context.Context, ws *workspace, opts Options, source dockerEndpoint, log *slog.Logger) (store.Service, []store.Entity, error) {
+	if source.host != "" {
+		if err := ws.st.PutSetting("collector.docker", map[string]string{"host": source.host}); err != nil {
 			return store.Service{}, nil, err
 		}
 	}
-	if _, err := dockercol.New(ws.st, ws.g, log).Run(ctx); err != nil {
+	collector := dockercol.New(ws.st, ws.g, log)
+	if source.certDir != "" {
+		cli, err := dockercol.NewTLSClient(source.host, source.certDir)
+		if err != nil {
+			return store.Service{}, nil, fmt.Errorf("source Docker engine: %w", err)
+		}
+		collector = dockercol.NewWithClient(ws.st, ws.g, log, cli)
+	}
+	if _, err := collector.Run(ctx); err != nil {
 		return store.Service{}, nil, fmt.Errorf("source Docker engine: %w", err)
 	}
 	containers, err := ws.g.Nodes(store.EntityFilter{Kinds: []string{graph.KindContainer}})

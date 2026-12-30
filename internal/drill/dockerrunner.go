@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -45,6 +46,21 @@ func NewDockerRunner(host string) (*DockerRunner, error) {
 		opts = append(opts, client.FromEnv)
 	}
 	cli, err := client.New(opts...)
+	if err != nil {
+		return nil, err
+	}
+	return &DockerRunner{cli: cli}, nil
+}
+
+// NewDockerRunnerTLS connects to a tcp:// host over TLS. certDir holds
+// ca.pem, the only authority trusted for the server, and the client
+// certificate in cert.pem and key.pem; a missing file is an error.
+func NewDockerRunnerTLS(host, certDir string) (*DockerRunner, error) {
+	cli, err := client.New(
+		client.WithHost(host),
+		client.WithTLSClientConfig(filepath.Join(certDir, "ca.pem"), filepath.Join(certDir, "cert.pem"), filepath.Join(certDir, "key.pem")),
+		client.WithAPIVersionFromEnv(),
+	)
 	if err != nil {
 		return nil, err
 	}

@@ -53,6 +53,84 @@ or run the write-capable `drill-proxy` there, as described in
 pass `--drill-host tcp://192.0.2.50:2375` (a documentation address; use
 the new box's).
 
+### A drill host with TLS client certificates
+
+A Docker daemon that listens on TCP with `--tlsverify` accepts only
+clients holding a certificate signed by your CA. It needs no SSH session
+and no proxy. A client certificate gives root-equivalent access to the
+new box, so protect `key.pem` like a root password.
+
+Create a CA, a server certificate for the new box and a client
+certificate. The `subjectAltName` must hold the address you will pass to
+`--drill-host`: `DNS:newbox.internal` for a name, `IP:192.0.2.50` for an
+IP address.
+
+```bash
+mkdir -m 700 newbox-tls && cd newbox-tls
+openssl req -x509 -newkey rsa:4096 -nodes -days 365 -subj "/CN=newbox docker CA" \
+  -keyout ca-key.pem -out ca.pem
+
+openssl req -newkey rsa:4096 -nodes -subj "/CN=newbox.internal" \
+  -keyout server-key.pem -out server.csr
+printf 'subjectAltName=DNS:newbox.internal,IP:192.0.2.50\nextendedKeyUsage=serverAuth\n' > server.ext
+openssl x509 -req -days 90 -in server.csr -CA ca.pem -CAkey ca-key.pem \
+  -CAcreateserial -extfile server.ext -out server-cert.pem
+
+openssl req -newkey rsa:4096 -nodes -subj "/CN=refloat" \
+  -keyout key.pem -out client.csr
+printf 'extendedKeyUsage=clientAuth\n' > client.ext
+openssl x509 -req -days 90 -in client.csr -CA ca.pem -CAkey ca-key.pem \
+  -CAcreateserial -extfile client.ext -out cert.pem
+```
+
+Give the client's three files their own directory, copy the server's to
+the new box, and leave no other key behind. Whoever holds `ca-key.pem`
+can sign a new client certificate, so keep it offline (`/media/offline`
+stands for a removable disk):
+
+```bash
+mkdir -m 700 client && cp ca.pem client/ && mv cert.pem key.pem client/
+scp ca.pem server-cert.pem server-key.pem admin@newbox: && rm server-key.pem
+mv ca-key.pem /media/offline/
+```
+
+On the new box, move the three files to `/etc/docker/tls`, owned by root,
+and start the daemon with these options, keeping the local socket:
+
+```bash
+dockerd --tlsverify --tlscacert=/etc/docker/tls/ca.pem \
+  --tlscert=/etc/docker/tls/server-cert.pem --tlskey=/etc/docker/tls/server-key.pem \
+  -H unix:///var/run/docker.sock -H tcp://0.0.0.0:2376
+```
+
+Allow port 2376 only from the machine that runs `refloat`, with a
+firewall in front of the new box or by listening on a private address.
+
+Then point the rehearsal at the client directory:
+
+```bash
+export DOCKER_TLS_VERIFY=1 DOCKER_CERT_PATH=$PWD/client
+refloat rehearse --project immich --drill-host tcp://newbox.internal:2376
+```
+
+- Any non-empty `DOCKER_TLS_VERIFY` turns TLS on, `0` included, as in the
+  docker CLI. The server certificate is always verified, against `ca.pem`
+  only.
+- Without `DOCKER_CERT_PATH`, the files are read from `$DOCKER_CONFIG`,
+  then `~/.docker`.
+- A missing file stops the command, and so does `DOCKER_CERT_PATH` or
+  `DOCKER_TLS` without `DOCKER_TLS_VERIFY`. So does a certificate that
+  either side refuses (wrong CA, wrong name, expired), before anything is
+  created on the drill host.
+- The variables apply to every `tcp://` host, `--source-host` and
+  `DOCKER_HOST` included, with the same certificates. Unix sockets ignore
+  them. To combine a TLS drill host with a source that has no TLS, reach
+  the source through a socket, forwarded over SSH if it is remote.
+- The engine must be reachable directly: the connections that run
+  commands in the sandbox do not go through `HTTPS_PROXY`.
+
+### The report
+
 The report below comes from the end-to-end test in CI, which rehearses
 a two-container lab on a GitHub-hosted runner: nginx serving a backed-up
 directory, and postgres rebuilt from a backed-up dump while its data
@@ -109,12 +187,12 @@ Things to know:
 - **Docker hosts.** `--source-host` and `--drill-host` take `unix://`
   or `tcp://` addresses and default to `DOCKER_HOST`, then the local
   socket. Docker CLI contexts (`docker context use`) are not read.
-- **`tcp://` drill hosts are unauthenticated and unencrypted.** Anyone
-  who can reach that port controls Docker on the new box, and your
-  restored data crosses the network in clear. Prefer the SSH forward
-  above; use a `tcp://` drill-proxy only on a trusted, isolated
-  segment. With `--drill-host tcp://...`, TLS settings
-  (`DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY`) are not read.
+- **`tcp://` hosts are unauthenticated and unencrypted by default.**
+  Anyone who can reach that port controls Docker on the new box, and your
+  restored data crosses the network in clear. Use
+  [client certificates](#a-drill-host-with-tls-client-certificates) or
+  the SSH forward above; keep a plain `tcp://` drill-proxy to a trusted,
+  isolated segment.
 - **Secrets are placeholders.** No backup holds your passwords, so the
   sandbox runs with `rf-drill-placeholder` and the closure report lists
   every variable a real restore must set again from your password

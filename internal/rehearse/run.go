@@ -47,6 +47,19 @@ func rehearse(ctx context.Context, opts Options, log *slog.Logger) (Result, erro
 	if err := opts.Validate(); err != nil {
 		return res, err
 	}
+	source, err := opts.dockerEndpoint(opts.SourceHost)
+	if err != nil {
+		return res, err
+	}
+	target, err := opts.dockerEndpoint(opts.DrillHost)
+	if err != nil {
+		return res, err
+	}
+	for _, e := range []dockerEndpoint{source, target} {
+		if err := e.checkCerts(); err != nil {
+			return res, err
+		}
+	}
 	uris, err := repoURIs(opts)
 	if err != nil {
 		return res, err
@@ -79,7 +92,7 @@ func rehearse(ctx context.Context, opts Options, log *slog.Logger) (Result, erro
 	}
 
 	log.Info("observing the source Docker engine", "project", opts.Project)
-	svc, members, err := observe(ctx, ws, opts, log)
+	svc, members, err := observe(ctx, ws, opts, source, log)
 	if err != nil {
 		return res, err
 	}
@@ -91,7 +104,7 @@ func rehearse(ctx context.Context, opts Options, log *slog.Logger) (Result, erro
 		return res, err
 	}
 	log.Info("running the L4 rehearsal drill", "containers", len(members))
-	run, err := rehearseDrill(ctx, ws, svc, opts, probes, log)
+	run, err := rehearseDrill(ctx, ws, svc, opts, target, probes, log)
 	if err != nil {
 		return res, err
 	}

@@ -35,6 +35,10 @@ Environment:
   BORG_PASSPHRASE       borg password when no --password-file is given
   KOPIA_PASSWORD        kopia password when no --password-file is given
   DOCKER_HOST           default for --source-host and --drill-host
+  DOCKER_TLS_VERIFY     any non-empty value: connect to tcp:// hosts over TLS,
+                        verify the server and send a client certificate
+  DOCKER_CERT_PATH      directory of ca.pem, cert.pem and key.pem
+                        (default $DOCKER_CONFIG, then ~/.docker)
   REFLOAT_RESTIC_BIN, REFLOAT_BORG_BIN, REFLOAT_KOPIA_BIN
                         the tool's binary (default: .tools/<tool>, then PATH)
   AWS_*, B2_*, AZURE_*, GOOGLE_*, OS_*, ST_*, RCLONE_*, RESTIC_REST_*,

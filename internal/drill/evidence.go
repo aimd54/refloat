@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,8 +54,11 @@ func newRecorder(baseDir, runID string) (*Recorder, error) {
 // AddSecret registers a value to be redacted from everything recorded
 // after this call.
 func (r *Recorder) AddSecret(value string) {
-	if value != "" {
+	if value != "" && !slices.Contains(r.redact, value) {
 		r.redact = append(r.redact, value)
+		// Longest first, so that a value is not left half redacted by
+		// another one that it contains.
+		slices.SortStableFunc(r.redact, func(a, b string) int { return len(b) - len(a) })
 	}
 }
 
@@ -65,13 +69,16 @@ func (r *Recorder) scrub(s string) string {
 	return s
 }
 
+// maxStepOutput is how much of a step's output the transcript keeps.
+const maxStepOutput = 4000
+
 // Step records one transcript entry.
 func (r *Recorder) Step(step, detail, output string, err error) {
 	entry := transcriptStep{
 		TS:     time.Now().UTC().Format(time.RFC3339),
 		Step:   step,
 		Detail: r.scrub(detail),
-		Output: r.scrub(truncate(output, 4000)),
+		Output: truncate(r.scrub(output), maxStepOutput),
 	}
 	if err != nil {
 		entry.Err = r.scrub(err.Error())

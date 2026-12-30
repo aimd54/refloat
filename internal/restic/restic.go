@@ -125,18 +125,14 @@ func (r *Runner) runPlain(ctx context.Context, repo Repo, args ...string) (strin
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	err := cmd.Run()
-	text := out.String()
-	if len(text) > 4000 {
-		text = text[:4000] + "…"
-	}
 	if err != nil {
-		return text, fmt.Errorf("restic %s: %w", args[0], err)
+		return out.String(), fmt.Errorf("restic %s: %w", args[0], err)
 	}
-	return text, nil
+	return out.String(), nil
 }
 
 // Check runs the structural repository check (drill L1). The combined
-// output is returned for the evidence transcript in both outcomes.
+// output is returned in both outcomes.
 func (r *Runner) Check(ctx context.Context, repo Repo) (string, error) {
 	return r.runPlain(ctx, repo, "check")
 }
@@ -168,11 +164,7 @@ func (r *Runner) Ls(ctx context.Context, repo Repo, snapshotID string, limit int
 	// Drain so restic can exit cleanly even when we stop early.
 	_, _ = io.Copy(io.Discard, stdout)
 	if err := cmd.Wait(); err != nil && len(entries) == 0 {
-		msg := strings.TrimSpace(stderr.String())
-		if len(msg) > 500 {
-			msg = msg[:500] + "…"
-		}
-		return nil, fmt.Errorf("restic ls: %w: %s", err, msg)
+		return nil, backup.Failure(repo, "restic ls", err, stderr.String())
 	}
 	return entries, nil
 }
@@ -208,7 +200,7 @@ func (r *Runner) DirMeta(ctx context.Context, repo Repo, snapshotID, path string
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("restic ls %s: %w: %s", path, err, strings.TrimSpace(stderr.String()))
+		return nil, backup.Failure(repo, "restic ls "+path, err, stderr.String())
 	}
 	dec := json.NewDecoder(bytes.NewReader(out))
 	for dec.More() {
@@ -252,11 +244,7 @@ func (r *Runner) DumpStream(ctx context.Context, repo Repo, snapshotID, path str
 	}
 	wait := func() error {
 		if err := cmd.Wait(); err != nil {
-			msg := strings.TrimSpace(stderr.String())
-			if len(msg) > 300 {
-				msg = msg[:300] + "…"
-			}
-			return fmt.Errorf("restic dump: %w: %s", err, msg)
+			return backup.Failure(repo, "restic dump", err, stderr.String())
 		}
 		return nil
 	}

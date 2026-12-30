@@ -99,13 +99,15 @@ func (e *Engine) runL1(ctx context.Context, rc *runContext) error {
 			return failf(FailRepoUnreachable, "credentials for %s: %v", row.ID, err)
 		}
 		out, err := runner.Check(ctx, *repo)
-		rc.evidence.Step("check", kindName(row)+" check on repo "+row.ID, out, err)
+		rc.evidence.Step("check", kindName(row)+" check on repo "+row.ID, repo.Scrub(out), err)
 		if err != nil {
 			if ctx.Err() != nil {
 				return failf(FailBudget, "budget exceeded during check")
 			}
+			// Read as printed: a password can be a word of the message.
+			out = truncate(out, maxStepOutput)
 			if problem := accessProblem(row.URI, out); problem != "" {
-				return failf(FailRepoUnreachable, "repo %s: %s", row.ID, problem)
+				return failf(FailRepoUnreachable, "repo %s: %s", row.ID, repo.Scrub(problem))
 			}
 			if unreachable(out) {
 				return failf(FailRepoUnreachable, "repo %s unreachable: %v", row.ID, err)
@@ -273,6 +275,11 @@ func (e *Engine) mappedRepos(serviceID string) ([]store.BackupRepo, error) {
 // recorder so they can never appear in a transcript.
 func (e *Engine) openRepo(row store.BackupRepo, ev *Recorder) (*backup.Repo, error) {
 	repo := &backup.Repo{URI: row.URI, Env: map[string]string{}}
+	defer func() {
+		for _, s := range repo.Secrets() {
+			ev.AddSecret(s)
+		}
+	}()
 	ct, found, err := e.st.Secret(row.PasswordSecret)
 	if err != nil {
 		return nil, err

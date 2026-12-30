@@ -223,7 +223,8 @@ Things to know:
 - **Ctrl-C** aborts the drill and removes its sandbox; a second Ctrl-C
   kills the process. `--keep` keeps the temp workspace (store and
   evidence bundle, credentials removed) and prints the bundle's path.
-  A password written into a `--repo` URI is not removed: pass it as
+  A password written into a `--repo` URI is removed from the evidence
+  bundle, but stays in the kept store: pass it as
   `RESTIC_REST_USERNAME`/`RESTIC_REST_PASSWORD` instead.
 
 ### Containers of other projects

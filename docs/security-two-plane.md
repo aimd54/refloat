@@ -15,6 +15,7 @@ repository credentials (restic, borg or kopia).
 | Refloat is compromised and tries to modify containers | The GET-only socket proxy refuses every mutating verb before it reaches the daemon |
 | Secrets in container env vars, commands or healthchecks leak into the database | Redaction chokepoint before any persistence: values of `*PASSWORD*`, `*PASS*`, `*SECRET*`, `*TOKEN*`, `*KEY*` and similar names are stripped; URL userinfo is masked. In commands and healthchecks, `NAME=value` and `--flag value` / `--flag=value` pairs with a sensitive-looking name, `redis-cli -a <pw>` and the MySQL clients' `-p<pw>` lose their values. Test-enforced. |
 | Repository password theft | Stored age-encrypted at rest; only ever passed to the backup tool's process environment (kopia connects with `--no-persist-credentials`, so it never writes it to disk either) |
+| A password written into a repository's address (`rest:https://user:password@host/`) is read from the database or an answer | The address is stored **as given, not encrypted**, in the repository list, in the graph's keys and in the timeline's labels, and it is passed to the tool as part of its address. API answers, runbook exports, drill evidence and error messages show `[REDACTED]` in its place. Give the password in the repository's extra environment instead (`RESTIC_REST_USERNAME` and `RESTIC_REST_PASSWORD`), which is encrypted, and protect the data directory like the credentials themselves. |
 | Backup destruction via refloat's repository access | Refloat runs only read verbs, and never takes a lock: restic with `--no-lock`, borg with `--bypass-lock`, kopia connected `--readonly` so it refuses writes itself ([per tool](backup-tools.md)). Use an append-only or read-only credential for defense in depth. |
 
 ### Verify the GET-only proxy yourself
@@ -67,7 +68,8 @@ Hard rails, enforced in the runner code and covered by tests:
   mount data into them by streaming each snapshot directory through the
   daemon, never mounting anything from the host
 - secrets recovered during a drill live in memory only and join the
-  run's redaction set, so transcripts and evidence stay clean
+  run's redaction set, as do the repository's credentials and a password
+  in its address, so transcripts and evidence stay clean
 - inside an L4 sandbox, PostgreSQL servers trust connections from the
   sandbox network (a drill-supplied `pg_hba.conf`, see below) so apps
   can log in with placeholder credentials; the drill host is refused

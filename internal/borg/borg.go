@@ -175,11 +175,10 @@ func (r *Runner) Check(ctx context.Context, repo backup.Repo) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
-	text := backup.Tail(out.String(), 4000)
 	if err != nil {
-		return text, fmt.Errorf("borg check: %w", err)
+		return out.String(), fmt.Errorf("borg check: %w", err)
 	}
-	return text, nil
+	return out.String(), nil
 }
 
 type lsLine struct {
@@ -229,7 +228,7 @@ func (r *Runner) list(ctx context.Context, repo backup.Repo, name string, paths 
 	}
 	_, _ = io.Copy(io.Discard, stdout)
 	if err := cmd.Wait(); err != nil && !stopped {
-		return fmt.Errorf("borg list: %w: %s", err, backup.Tail(strings.TrimSpace(stderr.String()), 500))
+		return backup.Failure(repo, "borg list", err, stderr.String())
 	}
 	return nil
 }
@@ -290,7 +289,7 @@ func (r *Runner) DumpStream(ctx context.Context, repo backup.Repo, snapshotID, p
 	}
 	wait := func() error {
 		if err := cmd.Wait(); err != nil {
-			return fmt.Errorf("borg %s: %w: %s", args[0], err, backup.Tail(strings.TrimSpace(stderr.String()), 300))
+			return backup.Failure(repo, "borg "+args[0], err, stderr.String())
 		}
 		return nil
 	}
@@ -316,7 +315,7 @@ func (r *Runner) Restore(ctx context.Context, repo backup.Repo, snapshotID strin
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("borg extract: %w: %s", err, backup.Tail(strings.TrimSpace(stderr.String()), 500))
+		return nil, backup.Failure(repo, "borg extract", err, stderr.String())
 	}
 	return backup.Count(target, len(includes))
 }

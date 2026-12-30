@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/aimd54/refloat/internal/backup"
+	"github.com/aimd54/refloat/internal/secret"
 )
 
 // Runner runs one kopia binary.
@@ -70,13 +71,13 @@ func ParseURI(uri string) (Storage, error) {
 	case strings.HasPrefix(uri, "filesystem:"):
 		p := strings.TrimPrefix(uri, "filesystem:")
 		if !strings.HasPrefix(p, "/") {
-			return Storage{}, fmt.Errorf("kopia filesystem repository %q: the path must be absolute", uri)
+			return Storage{}, fmt.Errorf("kopia filesystem repository %q: the path must be absolute", secret.MaskAddress(uri))
 		}
 		return Storage{"filesystem", []string{"--path", p}}, nil
 	case strings.HasPrefix(uri, "s3:"):
 		parts := strings.SplitN(strings.TrimPrefix(uri, "s3:"), "/", 3)
 		if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-			return Storage{}, fmt.Errorf("kopia s3 repository %q: want s3:<endpoint>/<bucket>[/<prefix>]", uri)
+			return Storage{}, fmt.Errorf("kopia s3 repository %q: want s3:<endpoint>/<bucket>[/<prefix>]", secret.MaskAddress(uri))
 		}
 		args := []string{"--endpoint", parts[0], "--bucket", parts[1]}
 		if len(parts) == 3 && parts[2] != "" {
@@ -86,7 +87,7 @@ func ParseURI(uri string) (Storage, error) {
 	case strings.HasPrefix(uri, "b2:"):
 		parts := strings.SplitN(strings.TrimPrefix(uri, "b2:"), "/", 2)
 		if parts[0] == "" {
-			return Storage{}, fmt.Errorf("kopia b2 repository %q: want b2:<bucket>[/<prefix>]", uri)
+			return Storage{}, fmt.Errorf("kopia b2 repository %q: want b2:<bucket>[/<prefix>]", secret.MaskAddress(uri))
 		}
 		args := []string{"--bucket", parts[0]}
 		if len(parts) == 2 && parts[1] != "" {
@@ -96,11 +97,11 @@ func ParseURI(uri string) (Storage, error) {
 	case strings.HasPrefix(uri, "rclone:"):
 		remote := strings.TrimPrefix(uri, "rclone:")
 		if remote == "" {
-			return Storage{}, fmt.Errorf("kopia rclone repository %q: want rclone:<remote>:<path>", uri)
+			return Storage{}, fmt.Errorf("kopia rclone repository %q: want rclone:<remote>:<path>", secret.MaskAddress(uri))
 		}
 		return Storage{"rclone", []string{"--remote-path", remote}}, nil
 	}
-	return Storage{}, fmt.Errorf("kopia repository %q: use a path, or a filesystem, s3, b2 or rclone address", uri)
+	return Storage{}, fmt.Errorf("kopia repository %q: use a path, or a filesystem, s3, b2 or rclone address", secret.MaskAddress(uri))
 }
 
 // repoKey names the files kept for one repository.
@@ -314,11 +315,10 @@ func (r *Runner) Check(ctx context.Context, repo backup.Repo) (string, error) {
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
-	text := backup.Tail(out.String(), 4000)
 	if err != nil {
-		return text, fmt.Errorf("kopia snapshot verify: %w", err)
+		return out.String(), fmt.Errorf("kopia snapshot verify: %w", err)
 	}
-	return text, nil
+	return out.String(), nil
 }
 
 // root finds what a snapshot recorded of the path it backed up.
@@ -504,7 +504,7 @@ func (r *Runner) dumpDir(ctx context.Context, repo backup.Repo, obj string, dir 
 	finish := func() error {
 		_, _ = io.Copy(io.Discard, stdout)
 		if err := cmd.Wait(); err != nil {
-			return fmt.Errorf("kopia restore: %w: %s", err, backup.Tail(strings.TrimSpace(stderr.String()), 500))
+			return backup.Failure(repo, "kopia restore", err, stderr.String())
 		}
 		return nil
 	}

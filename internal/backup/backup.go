@@ -101,7 +101,8 @@ type Lister interface {
 type Tool interface {
 	Lister
 	// Check verifies the repository's structure (drill L1). The output
-	// goes to the evidence transcript whatever the outcome.
+	// comes as the tool printed it, whatever the outcome: it can hold
+	// credentials, so pass it through Repo.Scrub before keeping it.
 	Check(ctx context.Context, repo Repo) (string, error)
 	// Ls lists up to limit files of a snapshot.
 	Ls(ctx context.Context, repo Repo, snapshotID string, limit int) ([]LsEntry, error)

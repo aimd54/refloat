@@ -41,7 +41,7 @@ func headerExempt(name string) bool {
 		return true
 	}
 	switch path.Base(name) {
-	case "LICENSE", "go.sum", "mise.lock":
+	case "LICENSE", "go.sum", "mise.lock", "public-root":
 		return true
 	}
 	return false

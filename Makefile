@@ -9,7 +9,15 @@ RESTIC_VERSION := 0.19.1
 BORG_VERSION   := 1.4.5
 KOPIA_VERSION  := 0.23.1
 
-.PHONY: build run test vet lint tidy clean tools web web-check notices
+.PHONY: build run test vet lint tidy clean tools web web-check notices hooks test-public-gate
+
+# Run the publication gate before every push to the public repository.
+hooks:
+	git config core.hooksPath ci/hooks
+
+# Check what the publication gate accepts and refuses; needs gitleaks.
+test-public-gate:
+	ci/test-public-gate.sh
 
 tools:
 	sh tools/get-restic.sh $(RESTIC_VERSION)

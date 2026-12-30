@@ -40,7 +40,7 @@ need only the DCO sign-off.
 ## Development
 
 ```bash
-mise install      # Go, Node and golangci-lint at the versions CI uses (mise.toml)
+mise install      # Go, Node, golangci-lint and gitleaks, pinned in mise.toml
 make tools        # pinned restic, borg, kopia → .tools/ (no system install)
 make test         # includes Docker integration tests if a daemon is reachable
                   # (about 35 minutes)
@@ -54,6 +54,12 @@ make web          # rebuild the embedded UI after touching web/src
   those of the web interface.
 - Run `gofmt`, `go vet`, and `golangci-lint run` before pushing: CI
   enforces all three plus `-race`.
+- The publication gate, `ci/public-gate`, checks sign-offs, dates and
+  secrets in every commit, and compares them with a private list of words.
+  Maintainers run `make hooks` once in a clone to have it checked before
+  each push. A pull request from a fork cannot read the list, so its
+  *Publication gate* check always fails: a maintainer pushes the commits
+  to a branch here, where it runs in full.
 - Integration tests create only `rf-drill-*`/`rf-test-*` prefixed
   Docker objects and must clean up after themselves; suites assert
   zero leftovers.

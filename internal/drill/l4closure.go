@@ -74,7 +74,9 @@ func closureInput(service string, plan *l4Plan, dump *dumpCandidate, authRelaxed
 // opened without passwords are the ones runL4 recorded as relaxed.
 func recordClosure(rc *runContext, plan *l4Plan, dump *dumpCandidate) {
 	relaxed, _ := rc.metrics["db_auth_relaxed"].([]string)
-	report := closure.Build(closureInput(rc.service.Name, plan, dump, relaxed))
+	in := closureInput(rc.service.Name, plan, dump, relaxed)
+	in.Outside = rc.outside
+	report := closure.Build(in)
 	raw, _ := json.MarshalIndent(report, "", "  ")
 	_ = rc.evidence.Artifact("closure.json", append(raw, '\n'))
 	_ = rc.evidence.Artifact("closure.txt", []byte(report.Text()))

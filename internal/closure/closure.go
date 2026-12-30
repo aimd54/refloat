@@ -41,6 +41,8 @@ const (
 	KindRecoveryPointSkew = "recovery-point-skew"
 	KindLiveDataDir       = "live-datadir"
 	KindDBAuthNotVerified = "db-auth-not-verified"
+	KindOutsideMount      = "outside-mount"
+	KindOutsideUncertain  = "outside-uncertain"
 )
 
 // DefaultMaxSkew is the spread between the oldest and newest source
@@ -96,6 +98,19 @@ type DataDir struct {
 	DumpTool  string
 }
 
+// Outside is a container that is not part of the restored service and
+// that the service needs, or may need when Uncertain. Name is the
+// container name or project/service. Reason is a verb phrase whose subject
+// is the container. NeededBy is the member that needs it, empty when the
+// user named it. Unbacked lists the mounts no backup covers.
+type Outside struct {
+	Name      string
+	Reason    string
+	NeededBy  string
+	Uncertain bool
+	Unbacked  []Mount
+}
+
 // Input is everything the drill learned about one service's restore.
 type Input struct {
 	Service        string
@@ -106,6 +121,7 @@ type Input struct {
 	Sources        []Source  // backups the restore used
 	LiveDataDirs   []DataDir // database containers restored from a data dir copy with no dump
 	AuthRelaxed    []string  // database containers the drill opened to placeholder passwords
+	Outside        []Outside // containers outside the service that it needs
 	MaxSkew        time.Duration
 }
 
@@ -136,7 +152,7 @@ func Build(in Input) Report {
 		})
 	}
 	for _, m := range in.Unmapped {
-		if hostSystemPath(m.Source) {
+		if HostSystemPath(m.Source) {
 			continue
 		}
 		r.Findings = append(r.Findings, unbackedMount(m, hasDump(m.Container)))
@@ -178,6 +194,9 @@ func Build(in Input) Report {
 				"Whether your apps' saved database passwords still match was not tested.", name),
 			Fix: "Keep the database passwords in your password manager and set them exactly as before on the new box.",
 		})
+	}
+	for _, o := range in.Outside {
+		r.Findings = append(r.Findings, outsideFindings(o)...)
 	}
 
 	if oldest, newest, ok := timeRange(in.Sources); ok {
@@ -315,13 +334,7 @@ func unbackedMount(m Mount, hasDump bool) Finding {
 	if backupPath == "" {
 		backupPath = m.Dest
 	}
-	dumpTool := ""
-	switch {
-	case strings.HasPrefix(m.Dest, "/var/lib/postgresql"):
-		dumpTool = "pg_dump"
-	case m.Dest == "/var/lib/mysql" || strings.HasPrefix(m.Dest, "/var/lib/mysql/"):
-		dumpTool = "mariadb-dump or mysqldump"
-	}
+	dumpTool := dumpToolFor(m.Dest)
 	switch {
 	case dumpTool != "" && !hasDump:
 		f.Severity = SeverityBlocker
@@ -342,10 +355,57 @@ func unbackedMount(m Mount, hasDump bool) Finding {
 	return f
 }
 
-// hostSystemPath reports host paths a container borrows from the
+// dumpToolFor names the program that dumps the database kept in dest, or
+// "" when dest is not a PostgreSQL, MariaDB or MySQL data directory.
+func dumpToolFor(dest string) string {
+	switch {
+	case strings.HasPrefix(dest, "/var/lib/postgresql"):
+		return "pg_dump"
+	case dest == "/var/lib/mysql" || strings.HasPrefix(dest, "/var/lib/mysql/"):
+		return "mariadb-dump or mysqldump"
+	}
+	return ""
+}
+
+// outsideFindings reports a container outside the service: one gap per
+// unbacked mount, or one note when the dependency is uncertain. Dumps of an
+// outside database are not searched for, so its data directory is a gap
+// and never a blocker.
+func outsideFindings(o Outside) []Finding {
+	if o.Uncertain {
+		return []Finding{{
+			Kind: KindOutsideUncertain, Severity: SeverityInfo,
+			Subject: o.Name,
+			Detail:  fmt.Sprintf("%s %s. This rehearsal did not check it.", o.Name, o.Reason),
+			Fix:     fmt.Sprintf("If %s needs it, run again with --needs %s.", o.NeededBy, o.Name),
+		}}
+	}
+	needed := fmt.Sprintf("%s appears to depend on %s, which this rehearsal did not start.", o.NeededBy, o.Name)
+	if o.NeededBy == "" {
+		needed = fmt.Sprintf("You named %s as needed, and this rehearsal did not start it.", o.Name)
+	}
+	var out []Finding
+	for _, m := range o.Unbacked {
+		f := Finding{
+			Kind: KindOutsideMount, Severity: SeverityGap,
+			Subject: o.Name + " " + m.Dest,
+			Detail: fmt.Sprintf("%s Its mount %s (host path %s) is in no recent snapshot of the repositories you gave.",
+				needed, m.Dest, m.Source),
+			Fix: fmt.Sprintf("Add %s to a backup, or plan how the new box gets its own %s.", m.Source, o.Name),
+		}
+		if tool := dumpToolFor(m.Dest); tool != "" {
+			f.Detail += " Refloat did not look for a dump of that database."
+			f.Fix = fmt.Sprintf("Schedule a %s of %s into a folder your backup covers.", tool, o.Name)
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// HostSystemPath reports host paths a container borrows from the
 // machine it runs on (clock, docker socket, kernel interfaces). The new
 // box has its own, so they never belong in a backup.
-func hostSystemPath(p string) bool {
+func HostSystemPath(p string) bool {
 	switch p {
 	case "/etc/localtime", "/etc/timezone", "/var/run/docker.sock", "/run/docker.sock":
 		return true

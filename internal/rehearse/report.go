@@ -16,17 +16,20 @@ import (
 
 // Result is one rehearsal's outcome; --json prints it as is.
 type Result struct {
-	Project      string          `json:"project"`
-	Verdict      string          `json:"verdict"`         // passed | failed | error
-	FailureClass string          `json:"failure_class"`   // drill failure kind; "" unless failed
-	Summary      string          `json:"summary"`         // one line from the drill
-	Error        string          `json:"error,omitempty"` // setup error (verdict "error")
-	DrillMS      int64           `json:"drill_ms"`        // the drill's wall clock: measured RTO
-	TotalMS      int64           `json:"total_ms"`        // the whole command
-	Mounts       []MountCoverage `json:"mounts"`
-	Metrics      json.RawMessage `json:"metrics"`            // the drill run's metrics
-	Closure      json.RawMessage `json:"closure"`            // closure.json; null when the drill stopped before it
-	Evidence     string          `json:"evidence,omitempty"` // evidence bundle, with --keep only
+	Project      string             `json:"project"`
+	Verdict      string             `json:"verdict"`         // passed | failed | error
+	FailureClass string             `json:"failure_class"`   // drill failure kind; "" unless failed
+	Summary      string             `json:"summary"`         // one line from the drill
+	Error        string             `json:"error,omitempty"` // setup error (verdict "error")
+	DrillMS      int64              `json:"drill_ms"`        // the drill's wall clock: measured RTO
+	TotalMS      int64              `json:"total_ms"`        // the whole command
+	Mounts       []MountCoverage    `json:"mounts"`
+	Outside      []OutsideContainer `json:"outside"` // containers of other projects this one needs; never restored
+	// OutsideNotChecked counts the other containers sharing a network with the project.
+	OutsideNotChecked int             `json:"outside_not_checked"`
+	Metrics           json.RawMessage `json:"metrics"`            // the drill run's metrics
+	Closure           json.RawMessage `json:"closure"`            // closure.json; null when the drill stopped before it
+	Evidence          string          `json:"evidence,omitempty"` // evidence bundle, with --keep only
 
 	closureText string
 }
@@ -35,6 +38,7 @@ func newResult(project string) Result {
 	return Result{
 		Project: project,
 		Mounts:  []MountCoverage{},
+		Outside: []OutsideContainer{},
 		Metrics: json.RawMessage(`{}`),
 		Closure: json.RawMessage(`null`),
 	}
@@ -115,6 +119,8 @@ func (r Result) text() string {
 		}
 	}
 
+	r.writeOutside(&b)
+
 	b.WriteString("\n")
 	if r.closureText != "" {
 		b.WriteString(strings.TrimRight(r.closureText, "\n") + "\n")
@@ -125,6 +131,41 @@ func (r Result) text() string {
 		fmt.Fprintf(&b, "\nEvidence bundle: %s\n", r.Evidence)
 	}
 	return b.String()
+}
+
+// writeOutside lists the containers of other projects this one needs and
+// whether a backup holds their mounts. It names no other container.
+func (r Result) writeOutside(b *strings.Builder) {
+	if len(r.Outside) == 0 && r.OutsideNotChecked == 0 {
+		return
+	}
+	b.WriteString("\nNeeded from outside this project (not rehearsed, nothing here was restored)\n")
+	if len(r.Outside) == 0 {
+		b.WriteString("  none found\n")
+	}
+	for _, o := range r.Outside {
+		if o.Uncertain {
+			fmt.Fprintf(b, "  %s (uncertain): %s\n", o.Name, o.Reason)
+			continue
+		}
+		fmt.Fprintf(b, "  %s: %s\n", o.Name, o.Reason)
+		if len(o.Mounts) == 0 {
+			b.WriteString("    no mounts to back up\n")
+		}
+		for _, m := range o.Mounts {
+			if m.Covered {
+				fmt.Fprintf(b, "    in backup  %s <- %s\n", m.Dest, m.Path)
+			} else {
+				fmt.Fprintf(b, "    NO BACKUP  %s (%s)\n", m.Dest, m.Source)
+			}
+		}
+	}
+	switch n := r.OutsideNotChecked; {
+	case n == 1:
+		b.WriteString("  Not checked: 1 other container shares a network with this project (--needs NAME adds it).\n")
+	case n > 1:
+		fmt.Fprintf(b, "  Not checked: %d other containers share a network with this project (--needs NAME adds one).\n", n)
+	}
 }
 
 // msString renders milliseconds for people: 850ms, 4.2s, 8m31s.

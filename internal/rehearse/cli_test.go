@@ -22,6 +22,7 @@ func TestParseArgs(t *testing.T) {
 		"--repo", "/srv/borg", "--repo", "ssh://backup.example/./immich",
 		"--password-file", "/root/.borg-pw",
 		"--path", "/srv/dumps",
+		"--needs", "edge/caddy", "--needs", "reverse-proxy",
 		"--source-host", "unix:///var/run/docker.sock",
 		"--drill-host", "tcp://newbox.example:2375",
 		"--probes", "/etc/refloat/probes",
@@ -38,6 +39,7 @@ func TestParseArgs(t *testing.T) {
 		Repos:        []string{"/srv/borg", "ssh://backup.example/./immich"},
 		PasswordFile: "/root/.borg-pw",
 		Paths:        []string{"/srv/dumps"},
+		Needs:        []string{"edge/caddy", "reverse-proxy"},
 		SourceHost:   "unix:///var/run/docker.sock",
 		DrillHost:    "tcp://newbox.example:2375",
 		ProbesDir:    "/etc/refloat/probes",
@@ -47,7 +49,7 @@ func TestParseArgs(t *testing.T) {
 		JSON:         true,
 	}
 	if opts.Project != want.Project || opts.Kind != want.Kind || !slices.Equal(opts.Repos, want.Repos) || opts.PasswordFile != want.PasswordFile ||
-		!slices.Equal(opts.Paths, want.Paths) || opts.SourceHost != want.SourceHost || opts.DrillHost != want.DrillHost || opts.ProbesDir != want.ProbesDir ||
+		!slices.Equal(opts.Paths, want.Paths) || !slices.Equal(opts.Needs, want.Needs) || opts.SourceHost != want.SourceHost || opts.DrillHost != want.DrillHost || opts.ProbesDir != want.ProbesDir ||
 		opts.MaxWallClock != want.MaxWallClock || opts.MaxScratchGB != want.MaxScratchGB || opts.Keep != want.Keep || opts.JSON != want.JSON {
 		t.Errorf("opts = %+v\nwant   %+v", opts, want)
 	}
@@ -88,6 +90,7 @@ func TestMainExitCodes(t *testing.T) {
 		{"positional argument", []string{"immich"}, ExitSetup, `unexpected argument "immich" (did you mean --project immich?)`},
 		{"ssh host", []string{"--project", "x", "--drill-host", "ssh://me@box"}, ExitSetup, "ssh:// is not supported"},
 		{"unknown kind", []string{"--project", "x", "--kind", "tar"}, ExitSetup, `--kind "tar": want restic, borg or kopia`},
+		{"empty needs", []string{"--project", "x", "--needs", ""}, ExitSetup, "--needs must not be empty"},
 		{"no password", []string{"--project", "x", "--repo", "/srv/restic"}, ExitSetup, "refloat rehearse: no repository password"},
 	}
 	for _, c := range cases {

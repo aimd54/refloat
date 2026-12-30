@@ -17,6 +17,7 @@ import (
 
 	"github.com/aimd54/refloat/internal/backup"
 	"github.com/aimd54/refloat/internal/backup/tools"
+	"github.com/aimd54/refloat/internal/closure"
 	"github.com/aimd54/refloat/internal/graph"
 	"github.com/aimd54/refloat/internal/probe"
 	"github.com/aimd54/refloat/internal/secret"
@@ -42,6 +43,7 @@ type Engine struct {
 	dataDir  string
 	notifier Notifier
 	probes   *probe.Library
+	outside  []closure.Outside
 	sim      Simulator
 	tools    *tools.Opener
 	progress func(step, detail, errText string)
@@ -93,6 +95,10 @@ func (e *Engine) SetNotifier(n Notifier) { e.notifier = n }
 // SetProbes attaches the probe library used by L3 spec checks and, at
 // L4 in v0.2, restore order and readiness.
 func (e *Engine) SetProbes(lib *probe.Library) { e.probes = lib }
+
+// SetOutside adds containers outside the service, which it needs, to the
+// closure report of every L4 run.
+func (e *Engine) SetOutside(outside []closure.Outside) { e.outside = outside }
 
 // SetLocalCertDir makes the default runner connect over TLS with the
 // ca.pem, cert.pem and key.pem in dir. Its host must be tcp://. Named
@@ -244,7 +250,7 @@ func (e *Engine) executeCtx(parent context.Context, d store.Drill, trigger strin
 	_ = os.MkdirAll(workspace, 0o700)
 	defer os.RemoveAll(workspace)
 
-	rc := &runContext{drill: d, service: *svc, budgets: budgets, evidence: evidence, metrics: map[string]any{}, workspace: workspace}
+	rc := &runContext{drill: d, service: *svc, budgets: budgets, evidence: evidence, metrics: map[string]any{}, workspace: workspace, outside: e.outside}
 	evidence.Step("start", fmt.Sprintf("drill L%d for service %s (trigger %s, budget %s)",
 		d.Level, svc.Name, trigger, budgets.MaxWallClock), "", nil)
 

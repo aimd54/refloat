@@ -236,6 +236,8 @@ database dump. A restore is only as fresh as its oldest part.
 | `unpinned-image` | gap | The image was observed without a digest; on a new box the tag can pull a different version |
 | `recovery-point-skew` | gap | The oldest and newest backups the restore used are more than 24 hours apart |
 | `live-datadir` | gap | A PostgreSQL, MariaDB or MySQL data dir was restored from a file copy and no dump of it exists |
+| `outside-mount` | gap | `refloat rehearse` only: no backup holds a mount of a container outside the project that the app needs (see [rehearse.md](rehearse.md#containers-of-other-projects)) |
+| `outside-uncertain` | info | `refloat rehearse` only: a container outside the project may be needed, and was not checked |
 | `db-auth-not-verified` | info | The drill opened the database without passwords (a drill-only `pg_hba.conf`), so the passwords your apps store were not tested |
 
 Example: an Immich stack whose photo library is backed up weekly (the

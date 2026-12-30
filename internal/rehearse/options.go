@@ -35,6 +35,7 @@ type Options struct {
 	Repos        []string      // repository URIs; none = the kind's repository variable (toolVars)
 	PasswordFile string        // repository password file; "" = the kind's password variables (toolVars)
 	Paths        []string      // extra backed-up paths to map (a dump directory no container mounts)
+	Needs        []string      // containers outside the project that it needs (container name or project/service)
 	SourceHost   string        // Docker engine running the project; "" = $DOCKER_HOST or the local socket
 	DrillHost    string        // Docker engine that builds the sandbox (the new box); "" = $DOCKER_HOST or the local socket
 	ProbesDir    string        // extra probe specs (*.yaml) besides the built-in ones; "" = built-in only
@@ -80,6 +81,11 @@ func (o Options) Validate() error {
 	for _, p := range o.Paths {
 		if !strings.HasPrefix(p, "/") {
 			return fmt.Errorf("--path %q must be an absolute path, as the backup recorded it", p)
+		}
+	}
+	for _, n := range o.Needs {
+		if strings.TrimSpace(n) == "" {
+			return errors.New("--needs must not be empty")
 		}
 	}
 	if err := validHost("--source-host", o.SourceHost); err != nil {

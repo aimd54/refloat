@@ -96,6 +96,10 @@ func rehearse(ctx context.Context, opts Options, log *slog.Logger) (Result, erro
 	if err != nil {
 		return res, err
 	}
+	outside, err := findOutside(ws, members, opts.Needs)
+	if err != nil {
+		return res, err
+	}
 	log.Info("inventorying repositories", "kind", kind, "repos", len(uris))
 	if err := inventory(ctx, ws, kind, uris, password, backendEnv(opts.Env), log); err != nil {
 		return res, err
@@ -103,8 +107,12 @@ func rehearse(ctx context.Context, opts Options, log *slog.Logger) (Result, erro
 	if res.Mounts, err = autoMap(ws, svc, members, opts.Paths, log); err != nil {
 		return res, err
 	}
+	if err := coverOutside(ws, outside.Containers, log); err != nil {
+		return res, err
+	}
+	res.Outside, res.OutsideNotChecked = outside.Containers, outside.NotChecked
 	log.Info("running the L4 rehearsal drill", "containers", len(members))
-	run, err := rehearseDrill(ctx, ws, svc, opts, target, probes, log)
+	run, err := rehearseDrill(ctx, ws, svc, opts, target, outside.Containers, probes, log)
 	if err != nil {
 		return res, err
 	}

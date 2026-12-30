@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/aimd54/refloat/internal/backup"
+	"github.com/aimd54/refloat/internal/closure"
 	"github.com/aimd54/refloat/internal/collect/resticcol"
 	"github.com/aimd54/refloat/internal/composegen"
 	"github.com/aimd54/refloat/internal/graph"
@@ -31,6 +32,7 @@ type runContext struct {
 	evidence  *Recorder
 	metrics   map[string]any
 	workspace string // scratch dir, removed after the run
+	outside   []closure.Outside
 }
 
 // --- L0: config resurrection -------------------------------------------

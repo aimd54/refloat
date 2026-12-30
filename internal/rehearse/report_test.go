@@ -137,7 +137,7 @@ func TestResultJSONShape(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
 		t.Fatalf("not JSON: %v\n%s", err, buf.String())
 	}
-	for _, key := range []string{"project", "verdict", "failure_class", "summary", "drill_ms", "total_ms", "mounts", "metrics", "closure"} {
+	for _, key := range []string{"project", "verdict", "failure_class", "summary", "drill_ms", "total_ms", "mounts", "outside", "outside_not_checked", "metrics", "closure"} {
 		if _, ok := got[key]; !ok {
 			t.Errorf("JSON lacks %q: %s", key, buf.String())
 		}

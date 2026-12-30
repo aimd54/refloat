@@ -248,15 +248,17 @@ func TestRecordClosureWritesArtifacts(t *testing.T) {
 	}
 	// runL4 recorded that it started db on the drill pg_hba.conf.
 	rc := &runContext{service: store.Service{Name: "demo"}, evidence: rec,
-		metrics: map[string]any{"db_auth_relaxed": []string{"db"}}}
+		metrics: map[string]any{"db_auth_relaxed": []string{"db"}},
+		outside: []closure.Outside{{Name: "edge/caddy", NeededBy: "web",
+			Unbacked: []closure.Mount{{Container: "edge/caddy", Dest: "/etc/caddy", Source: "/srv/caddy"}}}}}
 
 	recordClosure(rc, closureFixture(t, false), nil)
 
 	// db's data dir is unbacked and there is no dump: one blocker. Gaps:
-	// two secrets, the unbacked /etc/certs, the single-file mount, and
-	// web's unpinned image. Note: db's auth was relaxed.
-	if rc.metrics["closure_blockers"] != 1 || rc.metrics["closure_gaps"] != 5 {
-		t.Errorf("metrics = %v; want 1 blocker, 5 gaps", rc.metrics)
+	// two secrets, the unbacked /etc/certs, the single-file mount, web's
+	// unpinned image and the mount of edge/caddy. Note: db's auth was relaxed.
+	if rc.metrics["closure_blockers"] != 1 || rc.metrics["closure_gaps"] != 6 {
+		t.Errorf("metrics = %v; want 1 blocker, 6 gaps", rc.metrics)
 	}
 	bundle, err := rec.Close()
 	if err != nil {
@@ -270,7 +272,7 @@ func TestRecordClosureWritesArtifacts(t *testing.T) {
 	if err := json.Unmarshal(raw, &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.Service != "demo" || len(report.Findings) != 7 || report.Findings[0].Severity != closure.SeverityBlocker {
+	if report.Service != "demo" || len(report.Findings) != 8 || report.Findings[0].Severity != closure.SeverityBlocker {
 		t.Errorf("closure.json = %+v", report)
 	}
 	text, err := ReadBundleFile(bundle, "closure.txt")
@@ -284,7 +286,7 @@ func TestRecordClosureWritesArtifacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(transcript), "1 blocker(s), 5 gap(s), 1 note(s)") {
+	if !strings.Contains(string(transcript), "1 blocker(s), 6 gap(s), 1 note(s)") {
 		t.Errorf("transcript lacks the closure step: %s", transcript)
 	}
 }

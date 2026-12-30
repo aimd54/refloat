@@ -34,6 +34,37 @@ func TestBuildFindingKinds(t *testing.T) {
 			wantDetail: "cache needs the secret in its command,", wantFix: "Keep the secret in its command for cache",
 		},
 		{
+			name: "outside mount",
+			in: Input{Outside: []Outside{{Name: "edge/caddy", Reason: "publishes port 443 on network proxy, which web uses", NeededBy: "web",
+				Unbacked: []Mount{{Container: "edge/caddy", Dest: "/etc/caddy", Source: "/srv/caddy"}}}}},
+			wantKind: KindOutsideMount, wantSeverity: SeverityGap, wantSubject: "edge/caddy /etc/caddy",
+			wantDetail: "web appears to depend on edge/caddy, which this rehearsal did not start. " +
+				"Its mount /etc/caddy (host path /srv/caddy) is in no recent snapshot of the repositories you gave.",
+			wantFix: "Add /srv/caddy to a backup, or plan how the new box gets its own edge/caddy.",
+		},
+		{
+			name: "outside mount the user named",
+			in: Input{Outside: []Outside{{Name: "tunnel", Reason: "named with --needs",
+				Unbacked: []Mount{{Container: "tunnel", Dest: "/etc/tunnel", Source: "/srv/tunnel"}}}}},
+			wantKind: KindOutsideMount, wantSeverity: SeverityGap, wantSubject: "tunnel /etc/tunnel",
+			wantDetail: "You named tunnel as needed, and this rehearsal did not start it.", wantFix: "Add /srv/tunnel",
+		},
+		{
+			name: "outside database data dir is a gap, not a blocker",
+			in: Input{Outside: []Outside{{Name: "data/postgres", NeededBy: "web",
+				Unbacked: []Mount{{Container: "data/postgres", Dest: "/var/lib/postgresql/data", Source: "/srv/pg"}}}}},
+			wantKind: KindOutsideMount, wantSeverity: SeverityGap, wantSubject: "data/postgres /var/lib/postgresql/data",
+			wantDetail: "Refloat did not look for a dump of that database.", wantFix: "Schedule a pg_dump of data/postgres",
+		},
+		{
+			name: "uncertain outside container",
+			in: Input{Outside: []Outside{{Name: "edge/nginx", NeededBy: "web", Uncertain: true,
+				Reason: "runs on the host network and may be the proxy in front of web"}}},
+			wantKind: KindOutsideUncertain, wantSeverity: SeverityInfo, wantSubject: "edge/nginx",
+			wantDetail: "edge/nginx runs on the host network and may be the proxy in front of web. This rehearsal did not check it.",
+			wantFix:    "If web needs it, run again with --needs edge/nginx.",
+		},
+		{
 			name:     "unbacked config dir",
 			in:       Input{Unmapped: []Mount{{Container: "proxy", Dest: "/etc/caddy", Source: "/srv/caddy"}}},
 			wantKind: KindUnbackedMount, wantSeverity: SeverityGap, wantSubject: "proxy /etc/caddy",

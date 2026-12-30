@@ -59,7 +59,7 @@ func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
 // problem prints to stderr and returns the error.
 func ParseArgs(args []string, stdout, stderr io.Writer) (Options, error) {
 	var opts Options
-	var repos, paths stringList
+	var repos, paths, needs stringList
 	fs := flag.NewFlagSet("refloat rehearse", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	for _, a := range args {
@@ -77,6 +77,7 @@ func ParseArgs(args []string, stdout, stderr io.Writer) (Options, error) {
 	fs.Var(&repos, "repo", "repository `URI`; repeat for several (default $RESTIC_REPOSITORY or $BORG_REPO, by --kind)")
 	fs.StringVar(&opts.PasswordFile, "password-file", "", "`file` holding the repository password (default: see Environment)")
 	fs.Var(&paths, "path", "also map this backed-up `path`, e.g. a dump directory no container mounts; repeatable")
+	fs.Var(&needs, "needs", "also check the mounts of this `container` outside the project, by container name or project/service; repeatable")
 	fs.StringVar(&opts.SourceHost, "source-host", "", "Docker `host` running the project (default $DOCKER_HOST or the local socket)")
 	fs.StringVar(&opts.DrillHost, "drill-host", "", "Docker `host` that builds the sandbox: the new box (default $DOCKER_HOST or the local socket)")
 	fs.StringVar(&opts.ProbesDir, "probes", "", "also load the probe specs (*.yaml) in this `dir`, next to the built-in ones")
@@ -92,7 +93,7 @@ func ParseArgs(args []string, stdout, stderr io.Writer) (Options, error) {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return Options{}, err
 	}
-	opts.Repos, opts.Paths = repos, paths
+	opts.Repos, opts.Paths, opts.Needs = repos, paths, needs
 	if err := opts.Validate(); err != nil {
 		fmt.Fprintf(stderr, "%v\nRun 'refloat rehearse --help' for usage.\n", err)
 		return Options{}, err

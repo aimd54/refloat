@@ -7,14 +7,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
 	"github.com/aimd54/refloat/internal/backup"
@@ -69,8 +73,9 @@ func e2eDocker(t *testing.T, needs string) *client.Client {
 // daemon: nginx serving a bind-mounted html dir, postgres with a bind-
 // mounted dump dir and its data dir in an anonymous volume, compose
 // labels as `docker compose up` would set them. Everything is removed
-// when the test ends. It returns the container IDs.
-func e2eStack(t *testing.T, cli *client.Client, project, lab string) []string {
+// when the test ends. It returns the container IDs. adjust, when given,
+// edits the web container before it is created.
+func e2eStack(t *testing.T, cli *client.Client, project, lab string, adjust ...func(*container.Config, *container.HostConfig)) []string {
 	t.Helper()
 	ctx := context.Background()
 	for _, ref := range []string{e2eNginxImage, drill.DefaultPostgresImage} {
@@ -108,6 +113,9 @@ func e2eStack(t *testing.T, cli *client.Client, project, lab string) []string {
 			Image:  e2eNginxImage,
 			Labels: labels("web", map[string]string{"com.docker.compose.depends_on": "db:service_started:false"}),
 		}, &container.HostConfig{Binds: []string{filepath.Join(lab, "html") + ":/usr/share/nginx/html:ro"}}},
+	}
+	for _, f := range adjust {
+		f(specs[1].cfg, specs[1].host)
 	}
 	var ids []string
 	for _, s := range specs {
@@ -327,6 +335,231 @@ func TestRehearseEndToEndBorgAndKopia(t *testing.T) {
 		})
 	}
 
+	runner, err := drill.NewDockerRunner("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close()
+	if left, err := runner.RemoveDrillObjects(context.Background(), 0); err != nil || left != 0 {
+		t.Errorf("leak check: %d drill objects remained (%v)", left, err)
+	}
+}
+
+// e2eOutside starts containers around the fixture stack: a proxy of
+// project rf-e2e-edge that publishes port 443 on a network it shares with
+// web, a proxy on the host network, and 20 unrelated apps on the shared
+// network. Their environment and labels hold marker. It returns the
+// directory the shared proxy mounts as its configuration.
+func e2eOutside(t *testing.T, cli *client.Client, webID string) string {
+	t.Helper()
+	ctx := context.Background()
+	const shared = "rf-e2e-shared"
+	// A run killed before its cleanup leaves the network behind.
+	_, _ = cli.NetworkRemove(ctx, shared, client.NetworkRemoveOptions{})
+	if _, err := cli.NetworkCreate(ctx, shared, client.NetworkCreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		// web outlives this cleanup and holds the network.
+		_, _ = cli.NetworkDisconnect(context.Background(), shared, client.NetworkDisconnectOptions{Container: webID, Force: true})
+		if _, err := cli.NetworkRemove(context.Background(), shared, client.NetworkRemoveOptions{}); err != nil {
+			t.Errorf("network %s left behind: %v", shared, err)
+		}
+	})
+	conf := filepath.Join(t.TempDir(), "edge-conf")
+	if err := os.MkdirAll(conf, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(conf, "site.conf"), []byte("# demo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	start := func(project, service string, host *container.HostConfig, mode string) {
+		t.Helper()
+		name := project + "-" + service + "-1"
+		_, _ = cli.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true})
+		host.NetworkMode = container.NetworkMode(mode)
+		resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Name: name, HostConfig: host, Config: &container.Config{
+			Image: e2eNginxImage, Entrypoint: []string{"sleep", "3600"}, StopSignal: "SIGKILL",
+			Env: []string{"NOTE=" + marker},
+			Labels: map[string]string{
+				"com.docker.compose.project": project, "com.docker.compose.service": service,
+				"com.docker.compose.container-number": "1", "demo.note": marker,
+			},
+		}})
+		if err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		t.Cleanup(func() {
+			_, _ = cli.ContainerRemove(context.Background(), resp.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
+		})
+		if _, err := cli.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
+			t.Fatalf("start %s: %v", name, err)
+		}
+	}
+	start("rf-e2e-edge", "gate", &container.HostConfig{
+		Binds:        []string{conf + ":/etc/nginx/conf.d:ro"},
+		PortBindings: network.PortMap{network.MustParsePort("443/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1")}}},
+	}, shared)
+	start("rf-e2e-hostedge", "nginx", &container.HostConfig{}, "host")
+	for i := range 20 {
+		start(fmt.Sprintf("rf-e2e-stranger%02d", i), "strangerapp", &container.HostConfig{Binds: []string{t.TempDir() + ":/stranger-data"}}, shared)
+	}
+	if _, err := cli.NetworkConnect(ctx, shared, client.NetworkConnectOptions{Container: webID}); err != nil {
+		t.Fatal(err)
+	}
+	return conf
+}
+
+// TestRehearseEndToEndOutsideProject rehearses the fixture stack behind a
+// proxy of another project: its configuration is a gap until a backup
+// holds it, the verdict stays the drill's, and nothing is said about the
+// unrelated containers on the same network except their number.
+func TestRehearseEndToEndOutsideProject(t *testing.T) {
+	cli := e2eDocker(t, "a Docker daemon and restic")
+	lab := e2eLab(t)
+	const project = "rf-e2e"
+	prod := e2eStack(t, cli, project, lab, func(cfg *container.Config, host *container.HostConfig) {
+		cfg.Env = append(cfg.Env, "NOTE="+marker)
+		cfg.Labels["demo.note"] = marker
+		host.PortBindings = network.PortMap{network.MustParsePort("80/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1")}}}
+	})
+	conf := e2eOutside(t, cli, prod[1])
+	bare := testRepo(t, backup.KindRestic, "pw", lab)
+	full := testRepo(t, backup.KindRestic, "pw", lab, conf)
+
+	type outcome struct {
+		Verdict  string             `json:"verdict"`
+		Mounts   []MountCoverage    `json:"mounts"`
+		Metrics  map[string]any     `json:"metrics"`
+		Closure  closure.Report     `json:"closure"`
+		Outside  []OutsideContainer `json:"outside"`
+		NotCheck int                `json:"outside_not_checked"`
+	}
+	rehearse := func(t *testing.T, repo string, asJSON bool, needs ...string) (int, string, string, error) {
+		t.Helper()
+		t.Setenv("TMPDIR", t.TempDir())
+		var out, logs bytes.Buffer
+		code, err := Run(context.Background(), Options{
+			Project: project, Repos: []string{repo}, Needs: needs, JSON: asJSON,
+			MaxWallClock: 10 * time.Minute, Env: append(os.Environ(), "RESTIC_PASSWORD=pw"),
+		}, &out, slog.New(slog.NewTextHandler(&logs, nil)))
+		return code, out.String(), logs.String(), err
+	}
+	parse := func(t *testing.T, out string) outcome {
+		t.Helper()
+		var res outcome
+		if err := json.Unmarshal([]byte(out), &res); err != nil {
+			t.Fatalf("stdout is not JSON: %v\n%s", err, out)
+		}
+		return res
+	}
+	outsideFindings := func(r closure.Report) (out []string) {
+		for _, f := range r.Findings {
+			if f.Kind == closure.KindOutsideMount || f.Kind == closure.KindOutsideUncertain {
+				out = append(out, string(f.Severity)+" "+f.Subject)
+			}
+		}
+		return out
+	}
+	check := func(t *testing.T, text string, banned ...string) {
+		t.Helper()
+		for _, b := range banned {
+			if strings.Contains(text, b) {
+				t.Errorf("the output contains %q:\n%s", b, text)
+			}
+		}
+	}
+
+	// The reason names the random host port, so only its fixed parts are compared.
+	for _, c := range []struct {
+		name, repo string
+		gaps       float64
+		covered    bool
+		findings   []string
+	}{
+		{"configuration in no backup", bare, 2, false, []string{"gap rf-e2e-edge/gate /etc/nginx/conf.d", "info rf-e2e-hostedge/nginx"}},
+		{"configuration backed up", full, 1, true, []string{"info rf-e2e-hostedge/nginx"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			code, out, logs, err := rehearse(t, c.repo, true)
+			if code != ExitPassed || err != nil {
+				t.Fatalf("Run = %d, %v; want %d\n%s%s", code, err, ExitPassed, out, logs)
+			}
+			check(t, out+logs, marker, "stranger")
+			res := parse(t, out)
+			if res.Verdict != "passed" || res.Metrics["closure_gaps"] != c.gaps || res.Metrics["containers_started"] != float64(2) || len(res.Mounts) != 3 {
+				t.Errorf("verdict %s, metrics %v, %d mounts; want passed, %v gaps, 2 containers, 3 mounts", res.Verdict, res.Metrics, len(res.Mounts), c.gaps)
+			}
+			if got := outsideFindings(res.Closure); !slices.Equal(got, c.findings) {
+				t.Errorf("outside findings = %q; want %q", got, c.findings)
+			}
+			if len(res.Outside) != 2 || res.NotCheck != 20 {
+				t.Fatalf("outside = %+v, %d not checked; want 2 and 20", res.Outside, res.NotCheck)
+			}
+			gate, host := res.Outside[0], res.Outside[1]
+			if gate.Name != "rf-e2e-edge/gate" || gate.NeededBy != "web" || gate.Uncertain ||
+				!strings.HasPrefix(gate.Reason, "publishes container port 443 as port ") || !strings.HasSuffix(gate.Reason, " on network rf-e2e-shared, which web uses") {
+				t.Errorf("outside[0] = %+v", gate)
+			}
+			want := OutsideMount{Dest: "/etc/nginx/conf.d", Source: conf, Covered: c.covered}
+			if c.covered {
+				want.Path = conf
+			}
+			if !slices.Equal(gate.Mounts, []OutsideMount{want}) {
+				t.Errorf("mounts = %+v; want %+v", gate.Mounts, want)
+			}
+			if host.Name != "rf-e2e-hostedge/nginx" || !host.Uncertain || len(host.Mounts) != 0 {
+				t.Errorf("outside[1] = %+v", host)
+			}
+		})
+	}
+
+	t.Run("text report", func(t *testing.T) {
+		code, out, logs, err := rehearse(t, bare, false)
+		if code != ExitPassed || err != nil {
+			t.Fatalf("Run = %d, %v; want %d\n%s%s", code, err, ExitPassed, out, logs)
+		}
+		check(t, out+logs, marker, "stranger")
+		for _, want := range []string{
+			"\nNeeded from outside this project (not rehearsed, nothing here was restored)\n  rf-e2e-edge/gate: ",
+			"\n    NO BACKUP  /etc/nginx/conf.d (" + conf + ")\n",
+			"  Not checked: 20 other containers share a network",
+			"  - web appears to depend on rf-e2e-edge/gate, which this rehearsal did not start.",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("text lacks %q:\n%s", want, out)
+			}
+		}
+	})
+
+	t.Run("named with --needs", func(t *testing.T) {
+		code, out, logs, err := rehearse(t, full, true, "rf-e2e-stranger07/strangerapp")
+		if code != ExitPassed || err != nil {
+			t.Fatalf("Run = %d, %v; want %d\n%s%s", code, err, ExitPassed, out, logs)
+		}
+		check(t, out+logs, marker, "stranger06", "stranger08")
+		res := parse(t, out)
+		if got := outsideFindings(res.Closure); !slices.Contains(got, "gap rf-e2e-stranger07/strangerapp /stranger-data") {
+			t.Errorf("outside findings = %q", got)
+		}
+		if res.NotCheck != 19 {
+			t.Errorf("%d not checked; want 19", res.NotCheck)
+		}
+	})
+
+	t.Run("unknown --needs", func(t *testing.T) {
+		code, out, logs, err := rehearse(t, bare, true, "edge/absent")
+		if code != ExitSetup || err == nil || !strings.Contains(err.Error(), "--needs edge/absent: no container outside the project has that name") {
+			t.Fatalf("Run = %d, %v; want %d naming edge/absent\n%s", code, err, ExitSetup, out)
+		}
+		check(t, out+logs+err.Error(), marker, "stranger", "hostedge")
+		if res := parse(t, out); res.Verdict != "error" {
+			t.Errorf("verdict = %q; want error", res.Verdict)
+		}
+	})
+
+	// The outside containers were never copied into a sandbox.
 	runner, err := drill.NewDockerRunner("")
 	if err != nil {
 		t.Fatal(err)

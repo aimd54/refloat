@@ -177,6 +177,7 @@ verdict line names the failure class), `2` usage or setup error
 (nothing was rehearsed). `--json` prints one object instead, for
 scripts: `project`, `verdict` (`passed`, `failed` or `error`),
 `failure_class`, `summary`, `error`, `drill_ms`, `total_ms`, `mounts`,
+`outside` and `outside_not_checked` (containers of other projects),
 `metrics` (including `closure_blockers` and `closure_gaps`), `closure`
 (the report as JSON, `null` when the drill stopped before writing it)
 and, with `--keep`, `evidence`. Run `refloat rehearse --help` for every
@@ -220,3 +221,50 @@ Things to know:
   evidence bundle, credentials removed) and prints the bundle's path.
   A password written into a `--repo` URI is not removed: pass it as
   `RESTIC_REST_USERNAME`/`RESTIC_REST_PASSWORD` instead.
+
+### Containers of other projects
+
+An app often needs a container that runs in another compose project, or
+in none: a reverse proxy, a shared database. The rehearsal does not start
+or restore it, but checks whether your backups hold its mounts and prints
+a section after the mounts:
+
+```text
+Needed from outside this project (not rehearsed, nothing here was restored)
+  edge/caddy: publishes port 443 on network proxy, which web uses
+    NO BACKUP  /etc/caddy (/srv/caddy)
+    in backup  /data <- /srv/caddy-data
+  Not checked: 4 other containers share a network with this project (--needs NAME adds one).
+```
+
+Each mount that no backup holds is a gap in the closure report. Like
+other gaps, it changes neither the verdict nor the exit status.
+
+Sharing a network is not enough to be listed. A running container counts
+as needed when one of these holds:
+
+- it shares a user-defined network with the project, and an environment
+  variable of the project names it as a host;
+- a container of the project has `traefik.*` or `caddy` labels, the
+  image name contains `traefik` or `caddy`, and it shares a network or
+  runs on the host network;
+- it shares a user-defined network and publishes host port 80 or 443, or
+  its own port 443 on any host port.
+
+A container that may be needed is marked `(uncertain)` and is a note in
+the closure report, with its mounts left out: a traefik, caddy, nginx or
+haproxy image on the host network when the project publishes a port, or a
+container whose name in your app's environment is also a service of the
+project itself.
+
+`--needs NAME` adds a container the rules miss, such as a tunnel client
+that publishes no port. `NAME` is a container name or `project/service`;
+repeat the flag for several. An unknown name stops the command.
+
+The rules do not read configuration files, look only at containers the
+project needs directly, and miss a host inside a JDBC address, in a list
+of hosts, or in a variable whose name looks like a secret (`AUTH`, `KEY`).
+
+The report names the containers it lists, with their host paths and the
+network they share. It gives only the number of the others, and never
+prints an environment or label value. Read a report before sharing it.

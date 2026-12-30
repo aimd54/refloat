@@ -64,6 +64,7 @@ func (c *Collector) Run(ctx context.Context) (collect.Summary, error) {
 
 	ts := store.Now()
 	snap.TakenAt = ts
+	dropSandboxes(snap)
 
 	// ORDER MATTERS (D1): inference reads raw values; redaction runs
 	// before anything is persisted; nothing below this block may touch

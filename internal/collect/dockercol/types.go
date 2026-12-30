@@ -22,6 +22,8 @@ type Snapshot struct {
 	Containers []ContainerInfo `json:"containers"`
 	Volumes    []VolumeInfo    `json:"volumes"`
 	Networks   []NetworkInfo   `json:"networks"`
+
+	sandboxVolumes []string // mounted by drill containers when the volumes were listed
 }
 
 type HostInfo struct {
@@ -107,6 +109,8 @@ type NetworkInfo struct {
 	Driver   string   `json:"driver"`
 	Internal bool     `json:"internal"`
 	Subnets  []string `json:"subnets,omitempty"`
+
+	Labels map[string]string `json:"-"` // read to recognise drill networks, never stored
 }
 
 // Client is what the collector needs from a Docker engine. The real

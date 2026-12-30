@@ -351,4 +351,6 @@ and [security-two-plane.md](security-two-plane.md#remote-runners).
 See [security-two-plane.md](security-two-plane.md#drill-plane). Short
 version: `rf-drill-*` names + labels, internal-only networks, no
 published ports, digest-pinned images, resource caps, fresh volumes
-only, TTL orphan GC across every configured runner.
+only, TTL orphan GC across every configured runner. The Docker collector
+leaves sandboxes out of the inventory: a drill adds no service, no
+timeline entry and nothing to the runbook.

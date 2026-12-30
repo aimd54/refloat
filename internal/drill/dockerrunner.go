@@ -17,6 +17,8 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+
+	"github.com/aimd54/refloat/internal/collect/dockercol"
 )
 
 // The drill plane's hard safety rails (design doc, "The two-plane
@@ -27,7 +29,7 @@ import (
 // created rf-drill- volumes.
 const (
 	DrillPrefix = "rf-drill-"
-	DrillLabel  = "app.refloat.io/drill"
+	DrillLabel  = dockercol.DrillLabel // the collector leaves out what carries it
 )
 
 // DockerRunner is the guarded write-capable docker client for the drill

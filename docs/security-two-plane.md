@@ -47,7 +47,8 @@ Hard rails, enforced in the runner code and covered by tests:
 
 - every created object is named `rf-drill-*` **and** labeled
   `app.refloat.io/drill=true`; list/remove operations are label-filtered
-  so the runner *cannot see* anything else
+  so the runner *cannot see* anything else, and the Docker collector
+  leaves out what carries the label
 - sandbox networks are `internal: true`, no egress, ever; a full
   resurrection (L4) keeps a stack's original service and container names
   resolvable only as aliases *inside* that internal network

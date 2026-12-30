@@ -118,13 +118,29 @@ func (d *dockerClient) Snapshot(ctx context.Context) (*Snapshot, error) {
 		return nil, fmt.Errorf("network list: %w", err)
 	}
 	for _, n := range nets.Items {
-		ni := NetworkInfo{ID: n.ID, Name: n.Name, Driver: n.Driver, Internal: n.Internal}
+		ni := NetworkInfo{ID: n.ID, Name: n.Name, Driver: n.Driver, Internal: n.Internal, Labels: n.Labels}
 		for _, cfg := range n.IPAM.Config {
 			if cfg.Subnet.IsValid() {
 				ni.Subnets = append(ni.Subnets, cfg.Subnet.String())
 			}
 		}
 		snap.Networks = append(snap.Networks, ni)
+	}
+
+	// A drill may have created a container, and its anonymous volumes,
+	// after the first list of containers.
+	sandbox, err := d.cli.ContainerList(ctx, client.ContainerListOptions{
+		All: true, Filters: client.Filters{"label": {DrillLabel + "=true": true}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("drill container list: %w", err)
+	}
+	for _, item := range sandbox.Items {
+		for _, m := range item.Mounts {
+			if m.Name != "" {
+				snap.sandboxVolumes = append(snap.sandboxVolumes, m.Name)
+			}
+		}
 	}
 	return snap, nil
 }

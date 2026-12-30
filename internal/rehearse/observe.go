@@ -18,7 +18,7 @@ import (
 
 // observe runs the docker collector once against the source engine and
 // turns the project's containers into the service to rehearse. The
-// collector sees the whole engine (it has no filter); only containers
+// collector sees the whole engine except drill sandboxes; only containers
 // labelled with the project join the service, which is all L4 reads.
 func observe(ctx context.Context, ws *workspace, opts Options, source dockerEndpoint, log *slog.Logger) (store.Service, []store.Entity, error) {
 	if source.host != "" {

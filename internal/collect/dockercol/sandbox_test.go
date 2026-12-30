@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aimd54/refloat/internal/collect"
 	"github.com/aimd54/refloat/internal/graph"
@@ -167,7 +168,8 @@ func TestSandboxStaysOutOfInventory(t *testing.T) {
 }
 
 // TestSnapshotNotesLateSandboxVolumes starts a drill between the list of
-// containers and the list of volumes.
+// containers and the list of volumes, with one volume whose container is
+// listed by the end and one whose container is not.
 func TestSnapshotNotesLateSandboxVolumes(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -177,11 +179,12 @@ func TestSnapshotNotesLateSandboxVolumes(t *testing.T) {
 		case r.URL.Path == "/_ping":
 			return
 		case route == "info":
-			body = map[string]any{"ID": "engine-1"}
+			body = map[string]any{"ID": "engine-1", "SystemTime": "2026-12-30T10:00:00.5Z"}
 		case route == "containers/json" && strings.Contains(r.URL.Query().Get("filters"), DrillLabel+"=true"):
 			body = []any{map[string]any{"Id": "s2", "Mounts": []any{map[string]any{"Type": "volume", "Name": lateAnon}}}}
 		case route == "volumes":
-			body = map[string]any{"Volumes": []any{map[string]any{"Name": lateAnon}, map[string]any{"Name": appAnon}}}
+			body = map[string]any{"Volumes": []any{map[string]any{"Name": lateAnon}, map[string]any{"Name": appAnon},
+				map[string]any{"Name": sandboxAnon, "CreatedAt": "2026-12-30T11:00:00+01:00", "Labels": map[string]any{anonymousLabel: ""}}}}
 		}
 		_ = json.NewEncoder(w).Encode(body)
 	}))
@@ -195,11 +198,48 @@ func TestSnapshotNotesLateSandboxVolumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snap.Volumes) != 2 {
-		t.Fatalf("volumes = %+v; want both", snap.Volumes)
+	if len(snap.Volumes) != 3 {
+		t.Fatalf("volumes = %+v; want all three", snap.Volumes)
 	}
 	dropSandboxes(snap)
 	if len(snap.Volumes) != 1 || snap.Volumes[0].Name != appAnon {
 		t.Errorf("volumes = %+v; want %s alone", snap.Volumes, appAnon)
+	}
+}
+
+// TestUnclaimedVolumesWait lists volumes that no container mounts: only one
+// that Docker has just named may belong to a container not listed yet.
+func TestUnclaimedVolumesWait(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	recent, old := now.Add(-2*time.Second).Format(time.RFC3339), now.Add(-time.Minute).Format(time.RFC3339)
+	anonymous := map[string]string{anonymousLabel: ""}
+	volumes := []VolumeInfo{
+		{Name: "recent-anonymous", Created: recent, Labels: anonymous},
+		{Name: "recent-mounted", Created: recent, Labels: anonymous},
+		{Name: "recent-named", Created: recent},
+		{Name: "old-anonymous", Created: old, Labels: anonymous},
+		{Name: "undated-anonymous", Labels: anonymous},
+	}
+	for _, c := range []struct {
+		name string
+		now  time.Time
+		want []string
+	}{
+		{"engine clock known", now, []string{"recent-mounted", "recent-named", "old-anonymous", "undated-anonymous"}},
+		{"engine clock unknown", time.Time{}, []string{"recent-anonymous", "recent-mounted", "recent-named", "old-anonymous", "undated-anonymous"}},
+	} {
+		s := &Snapshot{
+			Containers: []ContainerInfo{{Name: "app", Mounts: []MountInfo{{Type: "volume", Name: "recent-mounted"}}}},
+			Volumes:    slices.Clone(volumes),
+			engineTime: c.now,
+		}
+		dropSandboxes(s)
+		var got []string
+		for _, v := range s.Volumes {
+			got = append(got, v.Name)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: volumes = %v; want %v", c.name, got, c.want)
+		}
 	}
 }

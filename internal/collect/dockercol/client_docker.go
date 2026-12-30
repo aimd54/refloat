@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
@@ -68,6 +69,9 @@ func (d *dockerClient) Snapshot(ctx context.Context) (*Snapshot, error) {
 			NCPU: info.NCPU, MemBytes: info.MemTotal,
 		},
 	}
+
+	// Left zero when unreadable: no volume then counts as recent.
+	snap.engineTime, _ = time.Parse(time.RFC3339Nano, info.SystemTime)
 
 	list, err := d.cli.ContainerList(ctx, client.ContainerListOptions{All: true})
 	if err != nil {

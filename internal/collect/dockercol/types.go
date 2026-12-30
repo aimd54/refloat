@@ -10,6 +10,7 @@ package dockercol
 import (
 	"context"
 	"fmt"
+	"time"
 )
 
 // Snapshot is one collection cycle's view of a Docker engine. It is
@@ -23,7 +24,8 @@ type Snapshot struct {
 	Volumes    []VolumeInfo    `json:"volumes"`
 	Networks   []NetworkInfo   `json:"networks"`
 
-	sandboxVolumes []string // mounted by drill containers when the volumes were listed
+	sandboxVolumes []string  // mounted by drill containers when the volumes were listed
+	engineTime     time.Time // the engine's clock when the snapshot began
 }
 
 type HostInfo struct {

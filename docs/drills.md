@@ -8,7 +8,7 @@ and record evidence.
 
 | Level | Name | What actually happens | Default cadence |
 |---|---|---|---|
-| L0 | Config resurrection | The service's compose file is reconstructed from the observed graph (digest-pinned images, `${VAR}` placeholders for secrets) and validated with `docker compose config` | daily |
+| L0 | Config resurrection | The service's compose file is reconstructed from the observed graph (digest-pinned images, `${VAR}` placeholders for secrets). `docker compose config` then validates it where Refloat finds a docker CLI; the container image has none, and the transcript says so | daily |
 | L1 | Repo integrity | The tool's own check against the mapped repository: `restic check`, `borg check` or `kopia snapshot verify` | daily |
 | L2 | Sample restore | N random files + the newest file restore to scratch, checked against the repository (`restic restore --verify`, `borg extract`, `kopia restore`); measured throughput extrapolates a full-restore estimate | weekly |
 | L3 | Data-store restore | The newest PostgreSQL dump found in the mapped snapshot streams into a disposable `postgres:16` sandbox; schema and probe-spec SQL checks must pass | weekly |

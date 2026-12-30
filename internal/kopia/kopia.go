@@ -103,9 +103,20 @@ func ParseURI(uri string) (Storage, error) {
 	return Storage{}, fmt.Errorf("kopia repository %q: use a path, or a filesystem, s3, b2 or rclone address", uri)
 }
 
-func (r *Runner) configFile(repo backup.Repo) string {
+// repoKey names the files kept for one repository.
+func repoKey(repo backup.Repo) string {
 	sum := sha256.Sum256([]byte(repo.URI))
-	return filepath.Join(r.ConfigDir, "repo-"+hex.EncodeToString(sum[:8])+".config")
+	return hex.EncodeToString(sum[:8])
+}
+
+func (r *Runner) configFile(repo backup.Repo) string {
+	return filepath.Join(r.ConfigDir, "repo-"+repoKey(repo)+".config")
+}
+
+// cacheDir belongs to one repository: kopia encrypts its cache with a key
+// of the repository, and cannot read what another one left there.
+func (r *Runner) cacheDir(repo backup.Repo) string {
+	return filepath.Join(r.ConfigDir, "cache-"+repoKey(repo))
 }
 
 func (r *Runner) command(ctx context.Context, repo backup.Repo, args ...string) *exec.Cmd {
@@ -157,9 +168,13 @@ func (r *Runner) connect(ctx context.Context, repo backup.Repo) error {
 	if err := os.MkdirAll(r.ConfigDir, 0o700); err != nil {
 		return err
 	}
+	// A cache shared by all repositories, as versions up to 0.1.1 kept it.
+	if err := os.RemoveAll(filepath.Join(r.ConfigDir, "cache")); err != nil {
+		return err
+	}
 	args := append([]string{"repository", "connect", st.Type}, st.Args...)
 	args = append(args, "--readonly", "--no-persist-credentials", "--max-list-cache-duration=0s",
-		"--cache-directory="+filepath.Join(r.ConfigDir, "cache"))
+		"--cache-directory="+r.cacheDir(repo))
 	if _, err := r.exec(ctx, repo, args...); err != nil {
 		return err
 	}

@@ -386,3 +386,40 @@ func TestContract(t *testing.T) {
 
 	tooltest.Run(t, w.runner(), tooltest.Fixture{Repo: w.repo, Dir: src})
 }
+
+// Two repositories are read in turn by one Runner, then by a new one, as
+// after a restart.
+func TestTwoRepositories(t *testing.T) {
+	first, second := newWriter(t), newWriter(t)
+	want := map[*writer]string{}
+	for i, w := range []*writer{first, second} {
+		src := filepath.Join(w.dir, "src")
+		if err := os.MkdirAll(src, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(src, "name.txt"), []byte{byte('a' + i)}, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		want[w] = w.snapshot(src)
+	}
+	config := filepath.Join(first.dir, "refloat")
+	shared := filepath.Join(config, "cache")
+	if err := os.MkdirAll(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		r := &Runner{Bin: first.bin, ConfigDir: config}
+		for _, w := range []*writer{first, second, first} {
+			snaps, err := r.Snapshots(context.Background(), w.repo)
+			if err != nil {
+				t.Fatalf("list %s: %v", w.repo.URI, err)
+			}
+			if len(snaps) != 1 || snaps[0].ID != want[w] {
+				t.Fatalf("snapshots of %s = %+v, want only %s", w.repo.URI, snaps, want[w])
+			}
+		}
+	}
+	if _, err := os.Stat(shared); !os.IsNotExist(err) {
+		t.Errorf("the shared cache is still there: %v", err)
+	}
+}

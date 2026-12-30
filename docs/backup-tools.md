@@ -69,7 +69,7 @@ repair command the tool may suggest in the transcript.
 |---|---|
 | restic | Only read verbs (`snapshots`, `stats`, `check`, `ls`, `dump`, `restore` into scratch), always with `--no-lock`. |
 | borg | Only `info`, `list`, `check`, `extract` and `export-tar`, always with `--bypass-lock`, so not even a lock file is written. Borg's cache and the keys of known repositories live under `<data>/borg`. |
-| kopia | Each repository is connected with `--readonly`, so kopia itself refuses any write to the storage, and with `--no-persist-credentials`, so the password is never written to disk. Connections live under `<data>/kopia`. |
+| kopia | Each repository is connected with `--readonly`, so kopia itself refuses any write to the storage, and with `--no-persist-credentials`, so the password is never written to disk. Connections live under `<data>/kopia`, with a cache per repository. |
 
 For defense in depth, give Refloat a credential the storage itself
 treats as read-only or append-only.

@@ -71,6 +71,8 @@ services:
       - PING=1
       - POST=1
       - EXEC=1
+      - ALLOW_ARCHIVE=1   # restored files are copied into the sandbox
+      - ALLOW_LOGS=1      # the checks read the sandbox's logs
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     read_only: true

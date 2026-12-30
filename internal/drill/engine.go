@@ -46,6 +46,7 @@ type Engine struct {
 	outside  []closure.Outside
 	sim      Simulator
 	tools    *tools.Opener
+	lists    Refresher
 	progress func(step, detail, errText string)
 
 	// localCertDir holds the TLS files of the default runner; "" = no TLS.
@@ -58,6 +59,9 @@ type Engine struct {
 	// readyTimeout bounds the wait for one L4 container without a probe
 	// spec timeout; 0 = l4ReadyTimeout.
 	readyTimeout time.Duration
+
+	// listTimeout bounds the reading of one repository's snapshot list.
+	listTimeout time.Duration
 
 	// settle is how long an L4 stack must stay up after its checks.
 	settle time.Duration
@@ -77,6 +81,7 @@ func NewEngine(st *store.Store, g *graph.Service, box *secret.Box, bus Publisher
 		sem: make(chan struct{}, 1),
 
 		serverErrorGrace: time.Minute,
+		listTimeout:      defaultListTimeout,
 		settle:           l4Settle,
 
 		entries: map[string]cron.EntryID{},
@@ -93,6 +98,10 @@ type Simulator func(ctx context.Context, level int, service string, step func(na
 // SetTools shares the backup tool opener with the collector, so both use
 // the same tool state (kopia's connections).
 func (e *Engine) SetTools(o *tools.Opener) { e.tools = o }
+
+// SetRefresher makes L2, L3 and L4 read the snapshot lists of their
+// repositories again before they choose a snapshot.
+func (e *Engine) SetRefresher(r Refresher) { e.lists = r }
 
 // SetSimulator replaces the drill levels with s.
 func (e *Engine) SetSimulator(s Simulator) { e.sim = s }
@@ -264,7 +273,11 @@ func (e *Engine) executeCtx(parent context.Context, d store.Drill, trigger strin
 
 	start := time.Now()
 	var runErr error
+	if e.sim == nil && d.Level >= 2 {
+		runErr = e.refreshSnapshots(ctx, rc)
+	}
 	switch {
+	case runErr != nil:
 	case e.sim != nil:
 		runErr = e.sim(ctx, d.Level, svc.Name, func(name, detail string) { evidence.Step(name, detail, "", nil) })
 	case d.Level == 0:

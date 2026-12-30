@@ -134,6 +134,7 @@ func newHarness(t *testing.T, password string, extraFiles map[string]string) *ha
 	}
 
 	engine := NewEngine(st, g, box, nopBus{}, dir, slog.New(slog.DiscardHandler))
+	engine.SetRefresher(col)
 	return &harness{st: st, g: g, box: box, engine: engine, svcID: svc.ID, repoID: repo.ID, dir: dir}
 }
 

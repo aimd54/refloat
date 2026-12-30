@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -268,6 +269,36 @@ func TestDumpKeepsOwners(t *testing.T) {
 
 // TestDumpDirOutcome: closing the stream early stops kopia, and a directory
 // kopia could not read in full never looks like a complete archive.
+// TestSnapshotsSeesANewSnapshot lists right after a backup, in both index
+// layouts kopia has.
+func TestSnapshotsSeesANewSnapshot(t *testing.T) {
+	for _, version := range []string{"1", "3"} {
+		t.Run("format "+version, func(t *testing.T) {
+			w := newWriter(t)
+			w.repo.URI = filepath.Join(w.dir, "repo-v"+version)
+			w.run("repository", "create", "filesystem", "--format-version="+version, "--path", w.repo.URI, "--cache-directory="+filepath.Join(w.dir, "wcache-v"+version))
+			src := filepath.Join(w.dir, "src")
+			r := w.runner()
+			for i := 1; i <= 3; i++ {
+				if err := os.MkdirAll(src, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(src, "a.txt"), fmt.Appendf(nil, "version %d", i), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				id := w.snapshot(src)
+				snaps, err := r.Snapshots(context.Background(), w.repo)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(snaps) != i || !slices.ContainsFunc(snaps, func(s backup.Snapshot) bool { return s.ID == id }) {
+					t.Fatalf("after backup %d the list is %+v; want %d snapshots with %s", i, snaps, i, id)
+				}
+			}
+		})
+	}
+}
+
 func TestDumpDirOutcome(t *testing.T) {
 	w := newWriter(t)
 	src := filepath.Join(w.dir, "srv", "app")

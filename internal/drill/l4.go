@@ -1180,11 +1180,12 @@ func (e *Engine) memberDependencies(members []store.Entity) (map[string][]string
 // those are dropped (with their mounts) before docker is touched.
 func (e *Engine) resolveRestores(ctx context.Context, plan *l4Plan, rc *runContext) error {
 	for _, vol := range plan.Volumes {
-		snapID, _, snapTime, err := e.newestCoveringSnapshot(vol.Subject)
+		snap, err := e.chooseSnapshot(rc, vol.Subject)
 		if err != nil {
 			return failf(FailSnapshotMissing, "no snapshot covers %s: %v", vol.Subject.Path, err)
 		}
-		vol.snapshotID, vol.snapshotTime = snapID, snapTime
+		snapID := snap.id
+		vol.snapshotID, vol.snapshotTime = snapID, snap.time
 
 		row, err := e.st.BackupRepoByID(vol.Subject.RepoID)
 		if err != nil || row == nil {

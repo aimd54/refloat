@@ -115,8 +115,8 @@ func newToolHarness(t *testing.T, kind, password string) *harness {
 	}
 
 	opener := tools.New(st, filepath.Join(dir, "refloat"))
+	col := resticcol.New(st, g, box, opener.Lister, slog.New(slog.DiscardHandler))
 	if password == realPassword {
-		col := resticcol.New(st, g, box, opener.Lister, slog.New(slog.DiscardHandler))
 		if _, err := col.Run(context.Background()); err != nil {
 			t.Fatalf("collector over %s: %v", kind, err)
 		}
@@ -127,6 +127,7 @@ func newToolHarness(t *testing.T, kind, password string) *harness {
 	}
 	engine := NewEngine(st, g, box, nopBus{}, filepath.Join(dir, "refloat"), slog.New(slog.DiscardHandler))
 	engine.SetTools(opener)
+	engine.SetRefresher(col)
 	return &harness{st: st, g: g, box: box, engine: engine, svcID: svc.ID, repoID: repo.ID, dir: dir}
 }
 

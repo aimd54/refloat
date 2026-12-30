@@ -159,7 +159,7 @@ func (r *Runner) connect(ctx context.Context, repo backup.Repo) error {
 		return err
 	}
 	args := append([]string{"repository", "connect", st.Type}, st.Args...)
-	args = append(args, "--readonly", "--no-persist-credentials",
+	args = append(args, "--readonly", "--no-persist-credentials", "--max-list-cache-duration=0s",
 		"--cache-directory="+filepath.Join(r.ConfigDir, "cache"))
 	if _, err := r.exec(ctx, repo, args...); err != nil {
 		return err

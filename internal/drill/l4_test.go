@@ -849,6 +849,7 @@ func newL4RepoHarness(t *testing.T, dir, lab, kind, repoPath string, nodes func(
 	}
 
 	engine := NewEngine(st, g, box, nopBus{}, dir, slog.New(slog.DiscardHandler))
+	engine.SetRefresher(col)
 	engine.settle = time.Second
 	return &harness{st: st, g: g, box: box, engine: engine, svcID: svc.ID, repoID: repo.ID, dir: dir}
 }

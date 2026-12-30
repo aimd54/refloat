@@ -19,6 +19,16 @@ job that has been dumping errors, or truncated dumps that restore zero
 tables. A dump that "restores" but contains no data **fails** the drill
 (`probe_failure`).
 
+L2, L3 and L4 first read the snapshot list of every repository the
+service is mapped to, so a backup finished just before the drill is the
+one restored, and a pruned snapshot is not chosen. The transcript names
+each chosen snapshot and when it was taken. A repository that cannot be
+listed, or does not answer within 5 minutes, fails the drill with
+`repo_unreachable`. The time spent counts in the drill's budget. A
+snapshot path seen for the first time only becomes a mapping suggestion
+after the next scan. `refloat rehearse` reads the list once, before its
+drill, and the transcript tells when.
+
 L3 and L4 take the newest dump they find. Files named `.sql`, `.sql.gz`,
 `.dump`, `.pgdump`, `.pg_dump` or `.backup` are dumps by their name. A
 `.bak` file is one only if it starts like the output of `pg_dump`,

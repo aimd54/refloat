@@ -226,10 +226,11 @@ func (e *Engine) findNewestDump(ctx context.Context, subjects []mapping.Subject,
 		if err != nil {
 			return nil, nil, failf(FailRepoUnreachable, "credentials: %v", err)
 		}
-		snapID, _, _, err := e.newestCoveringSnapshot(subj)
+		snap, err := e.chooseSnapshot(rc, subj)
 		if err != nil {
 			continue
 		}
+		snapID := snap.id
 		entries, err := runner.Ls(ctx, *repo, snapID, 10000)
 		if err != nil {
 			return nil, nil, failf(FailRepoUnreachable, "%s ls: %v", kindName(*row), err)

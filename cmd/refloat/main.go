@@ -152,6 +152,7 @@ func run(log *slog.Logger) error {
 	backupTools := tools.New(st, cfg.DataDir)
 
 	var lab *demo.Lab
+	repoCollector := resticcol.New(st, g, box, backupTools.Lister, log)
 	mgr := collect.NewManager(st, bus, log)
 	if cfg.Demo {
 		lab = demo.New(time.Now())
@@ -159,7 +160,7 @@ func run(log *slog.Logger) error {
 		mgr.Register(resticcol.NewWithLister(st, g, box, log, lab.Restic))
 	} else {
 		mgr.Register(dockercol.New(st, g, log))
-		mgr.Register(resticcol.New(st, g, box, backupTools.Lister, log))
+		mgr.Register(repoCollector)
 	}
 	mgr.AfterRun = func(ctx context.Context, collector string) {
 		if err := mapper.Refresh(ctx); err != nil {
@@ -172,6 +173,7 @@ func run(log *slog.Logger) error {
 	drills := drill.NewEngine(st, g, box, bus, cfg.DataDir, log)
 	drills.SetProbes(probes)
 	drills.SetTools(backupTools)
+	drills.SetRefresher(repoCollector)
 
 	scorer := score.New(st)
 	rb := runbook.New(st, g, mapper, scorer, cfg.DataDir)

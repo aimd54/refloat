@@ -24,6 +24,7 @@ import (
 	"github.com/aimd54/refloat/internal/backup"
 	"github.com/aimd54/refloat/internal/closure"
 	"github.com/aimd54/refloat/internal/drill"
+	"github.com/aimd54/refloat/internal/restic"
 )
 
 // e2eNginxImage pins the web half of the fixture stack (multi-arch index
@@ -150,6 +151,7 @@ func TestRehearseEndToEnd(t *testing.T) {
 
 	const project = "rf-e2e"
 	prod := e2eStack(t, cli, project, lab)
+	calls := recordRestic(t)
 
 	// Rehearse with --keep --json, as a script driving the CLI would.
 	t.Setenv("TMPDIR", t.TempDir())
@@ -160,6 +162,15 @@ func TestRehearseEndToEnd(t *testing.T) {
 	}, &out, slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	if code != ExitPassed || err != nil {
 		t.Fatalf("Run = %d, %v; want %d\n%s", code, err, ExitPassed, out.String())
+	}
+
+	// The drill uses the snapshot list the inventory has just read.
+	raw, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(raw), " snapshots\n"); n != 1 {
+		t.Errorf("the snapshots were listed %d times; want once:\n%s", n, raw)
 	}
 
 	var res struct {
@@ -264,6 +275,24 @@ func TestRehearseEndToEnd(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(os.Getenv("TMPDIR"), "refloat-rehearse-*")); len(left) != 0 {
 		t.Errorf("workspace left behind: %v", left)
 	}
+}
+
+// recordRestic puts a script in front of the restic binary that logs the
+// arguments of every call, one call per line, to the file it returns.
+func recordRestic(t *testing.T) string {
+	t.Helper()
+	bin, err := restic.ResolveBinary("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	calls, script := filepath.Join(dir, "calls"), filepath.Join(dir, "restic")
+	body := fmt.Sprintf("#!/bin/sh\necho \"$@\" >> '%s'\nexec '%s' \"$@\"\n", calls, bin)
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("REFLOAT_RESTIC_BIN", script)
+	return calls
 }
 
 // e2eLab writes what the fixture stack mounts: the html dir nginx

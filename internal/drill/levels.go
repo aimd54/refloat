@@ -34,6 +34,7 @@ type runContext struct {
 	metrics   map[string]any
 	workspace string // scratch dir, removed after the run
 	outside   []closure.Outside
+	chosen    map[mapping.Subject]snapshotChoice
 }
 
 // --- L0: config resurrection -------------------------------------------
@@ -142,10 +143,11 @@ func (e *Engine) runL2(ctx context.Context, rc *runContext) error {
 			return failf(FailRepoUnreachable, "credentials: %v", err)
 		}
 
-		snapID, snapBytes, _, err := e.newestCoveringSnapshot(subj)
+		snap, err := e.chooseSnapshot(rc, subj)
 		if err != nil {
 			return failf(FailSnapshotMissing, "no snapshot covers %s: %v", subj.Path, err)
 		}
+		snapID, snapBytes := snap.id, snap.bytes
 
 		entries, err := runner.Ls(ctx, *repo, snapID, 5000)
 		rc.evidence.Step("ls", fmt.Sprintf("list snapshot %s (max 5000 entries)", snapID), fmt.Sprintf("%d files seen", len(entries)), err)

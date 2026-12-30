@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/aimd54/refloat/internal/backup"
@@ -37,10 +38,15 @@ type Collector struct {
 	box  *secret.Box
 	open Opener
 	log  *slog.Logger
+
+	// mu lets one list at a time into the graph. recorded holds, per
+	// repository, when the reading of its recorded list began.
+	mu       sync.Mutex
+	recorded map[string]time.Time
 }
 
 func New(st *store.Store, g *graph.Service, box *secret.Box, open Opener, log *slog.Logger) *Collector {
-	return &Collector{st: st, g: g, box: box, open: open, log: log}
+	return &Collector{st: st, g: g, box: box, open: open, log: log, recorded: map[string]time.Time{}}
 }
 
 // NewWithLister inventories every repository through l, whatever its
@@ -96,12 +102,36 @@ func (c *Collector) Run(ctx context.Context) (collect.Summary, error) {
 	return sum, nil
 }
 
+// Refresh reads one repository's snapshot list into the graph, as Run
+// does. It leaves out the size, which can take long to compute.
+func (c *Collector) Refresh(ctx context.Context, row store.BackupRepo) error {
+	runner, err := c.open(kindOf(row))
+	if err != nil {
+		return err
+	}
+	repo, err := c.openRepo(row)
+	if err != nil {
+		return err
+	}
+	began := time.Now()
+	snaps, err := runner.Snapshots(ctx, *repo)
+	if err != nil {
+		return err
+	}
+	if _, _, err := c.record(row, began, snaps, nil); err != nil {
+		return err
+	}
+	_, err = c.g.SnapshotNow(store.Now())
+	return err
+}
+
 func (c *Collector) collectRepo(ctx context.Context, runner backup.Lister, row store.BackupRepo) (int, int, error) {
 	repo, err := c.openRepo(row)
 	if err != nil {
 		return 0, 0, err
 	}
 
+	began := time.Now()
 	snaps, err := runner.Snapshots(ctx, *repo)
 	if err != nil {
 		return 0, 0, err
@@ -109,6 +139,19 @@ func (c *Collector) collectRepo(ctx context.Context, runner backup.Lister, row s
 	stats, statsErr := runner.Stats(ctx, *repo)
 	if statsErr != nil {
 		c.log.Warn("restic stats failed; continuing with snapshots only", "err", statsErr)
+	}
+	return c.record(row, began, snaps, stats)
+}
+
+// record puts a repository's snapshot list, read from began on, into the
+// graph, and drops what the list no longer holds. A list older than the
+// recorded one is not written. stats may be nil.
+func (c *Collector) record(row store.BackupRepo, began time.Time, snaps []backup.Snapshot, stats *backup.RepoStats) (int, int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if began.Before(c.recorded[row.ID]) {
+		n := min(len(snaps), maxSnapshotEntities)
+		return n + 1, n, nil
 	}
 
 	ts := store.Now()
@@ -132,6 +175,8 @@ func (c *Collector) collectRepo(ctx context.Context, runner backup.Lister, row s
 	if stats != nil {
 		repoAttrs["total_size_bytes"] = stats.TotalSize
 		repoAttrs["total_file_count"] = stats.TotalFileCount
+	} else if err := c.keepSize(row, repoAttrs); err != nil {
+		return 0, 0, err
 	}
 
 	nEnt, nEdg := 0, 0
@@ -187,7 +232,26 @@ func (c *Collector) collectRepo(ctx context.Context, runner backup.Lister, row s
 	if _, _, err := c.g.Reconcile(source, ts); err != nil {
 		return nEnt, nEdg, err
 	}
+	c.recorded[row.ID] = began
 	return nEnt, nEdg, nil
+}
+
+// keepSize copies the last known size of a repository into attrs.
+func (c *Collector) keepSize(row store.BackupRepo, attrs map[string]any) error {
+	prior, err := c.g.NodeByKey(graph.KindBackupRepo, NaturalKey(row))
+	if err != nil || prior == nil {
+		return err
+	}
+	var known map[string]json.RawMessage
+	if err := json.Unmarshal(prior.Attrs, &known); err != nil {
+		return err
+	}
+	for _, key := range []string{"total_size_bytes", "total_file_count"} {
+		if v, ok := known[key]; ok {
+			attrs[key] = v
+		}
+	}
+	return nil
 }
 
 // openRepo assembles credentials from the encrypted secret store.

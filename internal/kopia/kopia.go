@@ -16,9 +16,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -39,7 +41,7 @@ type Runner struct {
 
 	mu        sync.Mutex
 	connected map[string]bool
-	sources   map[string]string // snapshot root object → backed-up path
+	roots     map[string]root // by snapshot root object
 }
 
 var _ backup.Tool = (*Runner)(nil)
@@ -170,6 +172,24 @@ func (r *Runner) connect(ctx context.Context, repo backup.Repo) error {
 	return nil
 }
 
+// entry is one entry of a kopia directory object. Mode holds the bits of
+// an fs.FileMode in octal, and is absent when they are all zero.
+type entry struct {
+	Name  string    `json:"name"`
+	Type  string    `json:"type"` // d, f or s
+	Mode  string    `json:"mode"`
+	MTime time.Time `json:"mtime"`
+	UID   int       `json:"uid"`
+	GID   int       `json:"gid"`
+}
+
+// root is what a snapshot recorded of the path it backed up.
+type root struct {
+	path  string
+	time  time.Time
+	entry entry
+}
+
 type manifest struct {
 	ID     string `json:"id"`
 	Source struct {
@@ -178,6 +198,7 @@ type manifest struct {
 	} `json:"source"`
 	StartTime time.Time `json:"startTime"`
 	RootEntry struct {
+		entry
 		Obj  string `json:"obj"`
 		Summ struct {
 			Size  int64 `json:"size"`
@@ -190,14 +211,25 @@ type manifest struct {
 // ParseSnapshots converts `kopia snapshot list --json --all`. A
 // snapshot's ID is its root object, which every other command takes.
 func ParseSnapshots(raw []byte) ([]backup.Snapshot, error) {
+	snaps, _, err := parseSnapshots(raw)
+	return snaps, err
+}
+
+// parseSnapshots returns the snapshots and their roots. Snapshots with the
+// same contents share a root object, whose newest entry is kept.
+func parseSnapshots(raw []byte) ([]backup.Snapshot, map[string]root, error) {
 	var ms []manifest
 	if err := json.Unmarshal(raw, &ms); err != nil {
-		return nil, fmt.Errorf("parse kopia snapshot list output: %w", err)
+		return nil, nil, fmt.Errorf("parse kopia snapshot list output: %w", err)
 	}
+	roots := map[string]root{}
 	snaps := make([]backup.Snapshot, 0, len(ms))
 	for _, m := range ms {
 		if m.RootEntry.Obj == "" {
 			continue
+		}
+		if cur, ok := roots[m.RootEntry.Obj]; !ok || m.StartTime.After(cur.time) {
+			roots[m.RootEntry.Obj] = root{path: m.Source.Path, time: m.StartTime, entry: m.RootEntry.entry}
 		}
 		short := m.ID
 		if len(short) > 8 {
@@ -215,7 +247,7 @@ func ParseSnapshots(raw []byte) ([]backup.Snapshot, error) {
 			Summary: &backup.SnapshotSummary{TotalFilesProcessed: m.RootEntry.Summ.Files, TotalBytesProcessed: m.RootEntry.Summ.Size},
 		})
 	}
-	return snaps, nil
+	return snaps, roots, nil
 }
 
 func (r *Runner) Snapshots(ctx context.Context, repo backup.Repo) ([]backup.Snapshot, error) {
@@ -223,17 +255,15 @@ func (r *Runner) Snapshots(ctx context.Context, repo backup.Repo) ([]backup.Snap
 	if err != nil {
 		return nil, err
 	}
-	snaps, err := ParseSnapshots(out)
+	snaps, roots, err := parseSnapshots(out)
 	if err != nil {
 		return nil, err
 	}
 	r.mu.Lock()
-	if r.sources == nil {
-		r.sources = map[string]string{}
+	if r.roots == nil {
+		r.roots = map[string]root{}
 	}
-	for _, s := range snaps {
-		r.sources[s.ID] = s.Paths[0]
-	}
+	maps.Copy(r.roots, roots)
 	r.mu.Unlock()
 	return snaps, nil
 }
@@ -276,40 +306,66 @@ func (r *Runner) Check(ctx context.Context, repo backup.Repo) (string, error) {
 	return text, nil
 }
 
-// source finds the path a snapshot backed up.
-func (r *Runner) source(ctx context.Context, repo backup.Repo, snapshotID string) (string, error) {
+// root finds what a snapshot recorded of the path it backed up.
+func (r *Runner) root(ctx context.Context, repo backup.Repo, snapshotID string) (root, error) {
 	r.mu.Lock()
-	src, ok := r.sources[snapshotID]
+	found, ok := r.roots[snapshotID]
 	r.mu.Unlock()
 	if ok {
-		return src, nil
+		return found, nil
 	}
 	if _, err := r.Snapshots(ctx, repo); err != nil {
-		return "", err
+		return root{}, err
 	}
 	r.mu.Lock()
-	src, ok = r.sources[snapshotID]
+	found, ok = r.roots[snapshotID]
 	r.mu.Unlock()
 	if !ok {
-		return "", fmt.Errorf("kopia: no snapshot with root %s", snapshotID)
+		return root{}, fmt.Errorf("kopia: no snapshot with root %s", snapshotID)
 	}
-	return src, nil
+	return found, nil
 }
 
 // object names a path inside a snapshot as kopia takes it: root/rel.
 func (r *Runner) object(ctx context.Context, repo backup.Repo, snapshotID, p string) (string, error) {
-	src, err := r.source(ctx, repo, snapshotID)
+	top, err := r.root(ctx, repo, snapshotID)
 	if err != nil {
 		return "", err
 	}
-	if p == src {
+	if p == top.path {
 		return snapshotID, nil
 	}
-	rel, ok := strings.CutPrefix(p, strings.TrimSuffix(src, "/")+"/")
+	rel, ok := strings.CutPrefix(p, strings.TrimSuffix(top.path, "/")+"/")
 	if !ok {
-		return "", fmt.Errorf("kopia: %s is outside snapshot %s of %s", p, snapshotID, src)
+		return "", fmt.Errorf("kopia: %s is outside snapshot %s of %s", p, snapshotID, top.path)
 	}
 	return snapshotID + "/" + rel, nil
+}
+
+// stat reads the entry of obj, as object names it: the snapshot's own for
+// its root, else the one in the parent directory.
+func (r *Runner) stat(ctx context.Context, repo backup.Repo, snapshotID, obj string) (entry, error) {
+	if obj == snapshotID {
+		top, err := r.root(ctx, repo, snapshotID)
+		return top.entry, err
+	}
+	parent, name := path.Split(path.Clean(obj))
+	out, err := r.run(ctx, repo, "show", strings.TrimSuffix(parent, "/"))
+	if err != nil {
+		return entry{}, err
+	}
+	var dir struct {
+		Entries []entry `json:"entries"`
+	}
+	if err := json.Unmarshal(out, &dir); err != nil {
+		return entry{}, fmt.Errorf("parse kopia directory %s: %w", parent, err)
+	}
+	for _, e := range dir.Entries {
+		if e.Name == name {
+			return e, nil
+		}
+	}
+	return entry{}, fmt.Errorf("kopia: %s is not in the snapshot", obj)
 }
 
 // `kopia ls -l -r`: mode, size, date, time, zone, object, name (a
@@ -339,7 +395,7 @@ func ParseLs(out io.Reader, src string, limit int) []backup.LsEntry {
 }
 
 func (r *Runner) Ls(ctx context.Context, repo backup.Repo, snapshotID string, limit int) ([]backup.LsEntry, error) {
-	src, err := r.source(ctx, repo, snapshotID)
+	top, err := r.root(ctx, repo, snapshotID)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +404,7 @@ func (r *Runner) Ls(ctx context.Context, repo backup.Repo, snapshotID string, li
 		return nil, err
 	}
 	var files []backup.LsEntry
-	for _, e := range ParseLs(bytes.NewReader(out), src, limit) {
+	for _, e := range ParseLs(bytes.NewReader(out), top.path, limit) {
 		if e.Type == "file" {
 			files = append(files, e)
 		}
@@ -356,7 +412,8 @@ func (r *Runner) Ls(ctx context.Context, repo backup.Repo, snapshotID string, li
 	return files, nil
 }
 
-// restoreTo restores one path of a snapshot to dest.
+// restoreTo restores one path of a snapshot to dest, where every file
+// belongs to the user Refloat runs as.
 func (r *Runner) restoreTo(ctx context.Context, repo backup.Repo, snapshotID, p, dest string) error {
 	obj, err := r.object(ctx, repo, snapshotID, p)
 	if err != nil {
@@ -369,14 +426,30 @@ func (r *Runner) restoreTo(ctx context.Context, repo backup.Repo, snapshotID, p,
 	return err
 }
 
-// DumpStream restores the path into a scratch directory under ConfigDir
-// and streams it from there: a file as its bytes, a directory as a tar
-// named like the path without its leading slash. The scratch copy is
-// removed when the stream is closed.
+// DumpStream streams a directory as a tar named like the path without its
+// leading slash, and a file as its bytes.
 func (r *Runner) DumpStream(ctx context.Context, repo backup.Repo, snapshotID, p string) (io.ReadCloser, func() error, error) {
-	if err := os.MkdirAll(r.ConfigDir, 0o700); err != nil {
+	obj, err := r.object(ctx, repo, snapshotID, p)
+	if err != nil {
 		return nil, nil, err
 	}
+	e, err := r.stat(ctx, repo, snapshotID, obj)
+	if err != nil {
+		return nil, nil, err
+	}
+	switch e.Type {
+	case "d":
+		return r.dumpDir(ctx, repo, obj, e, strings.TrimPrefix(p, "/"))
+	case "f":
+		return r.dumpFile(ctx, repo, snapshotID, p)
+	}
+	return nil, nil, fmt.Errorf("kopia: %s is neither a file nor a directory", p)
+}
+
+// dumpFile restores the file into a scratch directory under ConfigDir and
+// streams it from there. The scratch copy is removed when the stream is
+// closed.
+func (r *Runner) dumpFile(ctx context.Context, repo backup.Repo, snapshotID, p string) (io.ReadCloser, func() error, error) {
 	scratch, err := os.MkdirTemp(r.ConfigDir, "dump-")
 	if err != nil {
 		return nil, nil, err
@@ -386,27 +459,63 @@ func (r *Runner) DumpStream(ctx context.Context, repo backup.Repo, snapshotID, p
 		os.RemoveAll(scratch)
 		return nil, nil, err
 	}
-	info, err := os.Stat(dest)
+	f, err := os.Open(dest)
 	if err != nil {
 		os.RemoveAll(scratch)
 		return nil, nil, err
 	}
-	if !info.IsDir() {
-		f, err := os.Open(dest)
-		if err != nil {
-			os.RemoveAll(scratch)
-			return nil, nil, err
+	return &cleanup{ReadCloser: f, dir: scratch}, func() error { return nil }, nil
+}
+
+// dumpDir streams the tar kopia makes of a directory, whose headers carry
+// the owners the snapshot recorded whoever Refloat runs as. The stream
+// ends only once kopia has reported success.
+func (r *Runner) dumpDir(ctx context.Context, repo backup.Repo, obj string, dir entry, prefix string) (io.ReadCloser, func() error, error) {
+	// kopia opens /dev/stdout for reading too, so it never sees the pipe
+	// break: closing the stream has to kill it.
+	ctx, cancel := context.WithCancel(ctx)
+	cmd := r.command(ctx, repo, "restore", obj, "/dev/stdout", "--mode=tar", "--no-progress")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	finish := func() error {
+		_, _ = io.Copy(io.Discard, stdout)
+		if err := cmd.Wait(); err != nil {
+			return fmt.Errorf("kopia restore: %w: %s", err, backup.Tail(strings.TrimSpace(stderr.String()), 500))
 		}
-		return &cleanup{ReadCloser: f, dir: scratch}, func() error { return nil }, nil
+		return nil
 	}
 	pr, pw := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		err := writeTar(pw, dest, strings.TrimPrefix(p, "/"))
+		defer cancel()
+		err := rewriteTar(pw, stdout, dir, prefix, finish)
+		if err != nil {
+			cancel()
+			_ = finish()
+		}
 		pw.CloseWithError(err)
 		done <- err
 	}()
-	return &cleanup{ReadCloser: pr, dir: scratch}, func() error { return <-done }, nil
+	return &dirStream{PipeReader: pr, cancel: cancel}, func() error { return <-done }, nil
+}
+
+type dirStream struct {
+	*io.PipeReader
+	cancel context.CancelFunc
+}
+
+func (s *dirStream) Close() error {
+	s.cancel()
+	return s.PipeReader.Close()
 }
 
 type cleanup struct {
@@ -420,49 +529,73 @@ func (c *cleanup) Close() error {
 	return err
 }
 
-// writeTar writes the tree at root as a tar whose names start with prefix.
-func writeTar(w io.Writer, root, prefix string) error {
+// rewriteTar copies a tar made by kopia, which names entries relative to
+// the restored directory and leaves that directory out: it adds the
+// directory's own entry and puts prefix before every name. finish reports
+// kopia's outcome, and w gets the end of the archive only when it is nil.
+func rewriteTar(w io.Writer, src io.Reader, dir entry, prefix string, finish func() error) error {
+	mode, err := strconv.ParseUint("0"+dir.Mode, 8, 32)
+	if err != nil {
+		return fmt.Errorf("kopia mode of %s: %w", prefix, err)
+	}
 	tw := tar.NewWriter(w)
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	if err := tw.WriteHeader(&tar.Header{
+		Typeflag: tar.TypeDir, Name: path.Join(prefix, ".") + "/", Mode: unixMode(fs.FileMode(mode)),
+		Uid: dir.UID, Gid: dir.GID, ModTime: dir.MTime, Format: tar.FormatPAX,
+	}); err != nil {
+		return err
+	}
+	tr := tar.NewReader(src)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			if err := finish(); err != nil {
+				return err
+			}
+			return tw.Close()
+		}
 		if err != nil {
-			return err
+			return cutShort(err, finish)
 		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		link := ""
-		if info.Mode()&fs.ModeSymlink != 0 {
-			link, _ = os.Readlink(p)
-		}
-		hdr, err := tar.FileInfoHeader(info, link)
-		if err != nil {
-			return err
-		}
-		relPath, _ := filepath.Rel(root, p)
-		hdr.Name = path.Join(prefix, filepath.ToSlash(relPath))
-		if d.IsDir() {
+		hdr.Name = path.Join(prefix, hdr.Name)
+		if hdr.Typeflag == tar.TypeDir {
 			hdr.Name += "/"
 		}
+		hdr.Mode = unixMode(fs.FileMode(hdr.Mode))
 		hdr.Format = tar.FormatPAX
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err
 		}
-		if info.Mode().IsRegular() {
-			f, err := os.Open(p)
-			if err != nil {
-				return err
-			}
-			_, err = io.Copy(tw, f)
-			f.Close()
+		if _, err := io.Copy(tw, tr); errors.Is(err, io.ErrUnexpectedEOF) {
+			return cutShort(err, finish)
+		} else if err != nil {
 			return err
 		}
-		return nil
-	})
-	if err != nil {
-		return err
 	}
-	return tw.Close()
+}
+
+// cutShort explains an unreadable archive by kopia's own error, if any.
+func cutShort(err error, finish func() error) error {
+	if failed := finish(); failed != nil {
+		return failed
+	}
+	return fmt.Errorf("read kopia restore stream: %w", err)
+}
+
+// unixMode converts the mode bits kopia stores and writes in its tar
+// headers, those of an fs.FileMode, to the ones a tar header holds.
+func unixMode(m fs.FileMode) int64 {
+	mode := int64(m.Perm())
+	if m&fs.ModeSetuid != 0 {
+		mode |= 0o4000
+	}
+	if m&fs.ModeSetgid != 0 {
+		mode |= 0o2000
+	}
+	if m&fs.ModeSticky != 0 {
+		mode |= 0o1000
+	}
+	return mode
 }
 
 func (r *Runner) DumpHead(ctx context.Context, repo backup.Repo, snapshotID, path string, n int) ([]byte, error) {

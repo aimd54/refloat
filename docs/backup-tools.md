@@ -41,7 +41,7 @@ treats as read-only or append-only.
 |---|---|---|---|
 | L1 | `restic check` | `borg check` | `kopia snapshot verify` |
 | L2 | `restic restore --verify` of a sample | `borg extract` of a sample (borg checks every chunk against its id) | `kopia restore` of a sample (kopia checks every object against its hash) |
-| L3 / L4 | `restic dump` | `borg extract --stdout`, or `borg export-tar` for a directory | `kopia restore` into scratch, streamed from there |
+| L3 / L4 | `restic dump` | `borg extract --stdout`, or `borg export-tar` for a directory | `kopia restore` into scratch, streamed from there, or `kopia restore --mode=tar` for a directory |
 
 ## Finding the binaries
 
@@ -79,5 +79,9 @@ later work.
 - **Snapshot times.** Borg prints archive times without a time zone, in
   the local time of the process that reads them. Refloat runs borg
   itself, so the times are read in Refloat's own zone.
+- **Owners.** An L4 drill restores the numeric owner and the mode each
+  file had, from all three tools and whichever user Refloat runs as.
+- **File times.** kopia's tar holds whole seconds, so an L4 drill from
+  kopia restores file times without their fraction.
 - **Tags.** kopia's `tag:` labels count as tags for the mapping
   heuristics, like restic's. Borg has no tags.

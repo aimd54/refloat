@@ -21,6 +21,7 @@ import (
 
 	"github.com/moby/moby/client"
 
+	"github.com/aimd54/refloat/internal/backup"
 	"github.com/aimd54/refloat/internal/backup/tools"
 	"github.com/aimd54/refloat/internal/collect/resticcol"
 	"github.com/aimd54/refloat/internal/graph"
@@ -775,7 +776,13 @@ func newL4FixtureWith(t *testing.T, prepare func(lab string), nodes func(lab str
 			t.Fatalf("restic %v: %v\n%s", args, err, out)
 		}
 	}
+	return newL4RepoHarness(t, dir, lab, backup.KindRestic, repoPath, nodes, mapped)
+}
 
+// newL4RepoHarness is the harness over an existing repository of any kind,
+// opened with "correct-repo-password", that holds a snapshot of lab.
+func newL4RepoHarness(t *testing.T, dir, lab, kind, repoPath string, nodes func(lab string) []l4Node, mapped []string) *harness {
+	t.Helper()
 	st, err := store.Open(filepath.Join(dir, "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -818,7 +825,7 @@ func newL4FixtureWith(t *testing.T, prepare func(lab string), nodes func(lab str
 		t.Fatal(err)
 	}
 
-	repo, err := st.CreateBackupRepo("restic", repoPath, nil)
+	repo, err := st.CreateBackupRepo(kind, repoPath, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -831,7 +838,7 @@ func newL4FixtureWith(t *testing.T, prepare func(lab string), nodes func(lab str
 	}
 	col := resticcol.New(st, g, box, tools.New(st, dir).Lister, slog.New(slog.DiscardHandler))
 	if _, err := col.Run(context.Background()); err != nil {
-		t.Fatalf("restic collector: %v", err)
+		t.Fatalf("%s collector: %v", kind, err)
 	}
 
 	for _, rel := range mapped {

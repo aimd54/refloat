@@ -351,16 +351,34 @@ window but never the budgets.
 Each drill picks a **runner**: the Docker engine that builds its
 sandbox. The default is local; add a named remote engine (e.g. an
 expendable second box) under Settings and the Drill Center offers it per
-drill. restic still runs on the Refloat host and streams to the chosen
-engine, so a remote runner needs the backup repository reachable from the
-Refloat host. Setup and threat model: [socket-proxy.md](socket-proxy.md)
-and [security-two-plane.md](security-two-plane.md#remote-runners).
+drill, manual or scheduled. The backup tool still runs on the Refloat host
+and streams to the chosen engine, so a remote runner needs the backup
+repository reachable from the Refloat host. The runner pulls the images it
+lacks itself; an image without a digest must already be there. Setup and
+threat model:
+[socket-proxy.md](socket-proxy.md#remote-or-dedicated-drill-hosts) and
+[security-two-plane.md](security-two-plane.md#remote-runners).
+
+### Interrupted drills
+
+A drill removes its sandbox when it ends, passed or failed. If Refloat
+stops while an L3 or L4 runs, the sandbox keeps running on its engine. At
+the next start Refloat removes it and records the run as failed, with
+`internal_error` and the summary "interrupted: refloat stopped while the
+drill ran". The next run of the same drill also removes whatever an
+earlier one left, for instance after the connection to a remote runner
+broke.
+
+Each start also removes every other drill object older than 24 hours, on
+every configured runner. The setting `drill.gc`
+(`{"orphan_ttl_hours": 6}`) changes that age.
 
 ## Isolation guarantees
 
 See [security-two-plane.md](security-two-plane.md#drill-plane). Short
 version: `rf-drill-*` names + labels, internal-only networks, no
 published ports, digest-pinned images, resource caps, fresh volumes
-only, TTL orphan GC across every configured runner. The Docker collector
+only, interrupted sandboxes and orphans removed at startup on every
+configured runner. The Docker collector
 leaves sandboxes out of the inventory: a drill adds no service, no
 timeline entry and nothing to the runbook.

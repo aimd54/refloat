@@ -73,7 +73,8 @@ Hard rails, enforced in the runner code and covered by tests:
 - inside an L4 sandbox, PostgreSQL servers trust connections from the
   sandbox network (a drill-supplied `pg_hba.conf`, see below) so apps
   can log in with placeholder credentials; the drill host is refused
-- orphaned drill objects are garbage-collected by TTL on startup, across
+- the sandbox of a drill that a stop of Refloat interrupted is removed at
+  the next start; other orphaned drill objects go by TTL, across
   every configured runner
 
 Restored data is your data (photos and documents, PII by definition), so
@@ -144,8 +145,9 @@ A drill may target a named runner: a second Docker engine, reached over
 
 - The remote endpoint is **write-capable and root-equivalent** on that
   box. Treat it like the local drill socket: run the filtering
-  `drill-proxy` in front of it, bind it to a trusted interface, and
-  prefer a TLS or tunnelled transport. The in-code `rf-drill-` prefix and
+  `drill-proxy` in front of it, publish it on that box's loopback address
+  and reach it through an SSH tunnel, or bind it to a trusted interface.
+  The in-code `rf-drill-` prefix and
   label rails apply identically over a remote connection.
 - restic still runs **on the Refloat host** and streams restores to the
   remote engine over the Docker API. So the Refloat host, not just the

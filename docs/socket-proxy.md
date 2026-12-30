@@ -48,6 +48,8 @@ compose):
       - VOLUMES=1
       - POST=1         # create/start/remove: scoped by refloat's rails
       - EXEC=1         # probes run inside the sandbox
+      - ALLOW_ARCHIVE=1  # restored files are copied into the sandbox
+      - ALLOW_LOGS=1   # the checks read the sandbox's logs
       - INFO=1
       - VERSION=1
       - PING=1
@@ -56,6 +58,18 @@ compose):
     read_only: true
     tmpfs: [/run]
 ```
+
+Recent `linuxserver/socket-proxy` images refuse the archive and logs
+calls unless `ALLOW_ARCHIVE` and `ALLOW_LOGS` are set; older ones ignore
+both. A drill that lacks a permission quotes the proxy: `403 Forbidden`,
+"Request forbidden by administrative rules".
+
+| Refused | What the drill does |
+|---|---|
+| `POST` | L3 and L4 fail with `start_failure` at `create sandbox network` |
+| `ALLOW_ARCHIVE` | L4 fails with `restore_error` at the first restored folder |
+| `EXEC` | L4 fails with `restore_error` once a folder is restored |
+| `ALLOW_LOGS` | L4 can still pass, but the transcript says `not checked` at `check:db-roles`, and failures lack the containers' last log lines |
 
 Then tell Refloat to use it, in one of two ways:
 
@@ -91,10 +105,10 @@ resource spikes off your production host entirely. Refloat models this
 with **named runner profiles**: each drill picks which engine builds its
 sandbox (default: the local runner above).
 
-On the remote host, run the same write-capable `drill-proxy` and expose
-it to the Refloat host (over your LAN, ideally behind TLS or a
-Wireguard/SSH tunnel: a write-capable Docker endpoint is root-equivalent
-on that box):
+On the remote host, run the same write-capable `drill-proxy`. A
+write-capable Docker endpoint is root-equivalent on that box, and `tcp://`
+is neither encrypted nor authenticated, so publish it on the loopback
+address only and reach it through an SSH tunnel:
 
 ```yaml
 # On the drill-box, e.g. docker-compose.drill.yml
@@ -108,36 +122,83 @@ services:
       - VOLUMES=1
       - POST=1
       - EXEC=1
+      - ALLOW_ARCHIVE=1
+      - ALLOW_LOGS=1
       - INFO=1
       - VERSION=1
       - PING=1
     ports:
-      - "192.0.2.50:2375:2375"   # bind to the LAN iface the Refloat host uses
+      - "127.0.0.1:2375:2375"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     read_only: true
     tmpfs: [/run]
 ```
 
-Then add the profile under **Settings** (settings key `drill.runners`):
+On the Refloat host, the tunnel has to listen where the Refloat container
+can reach it: `127.0.0.1` inside the container is the container itself.
+Use the host's address on the `default` network of the compose project,
+never `0.0.0.0` or a LAN address:
 
-```json
-{ "profiles": [ { "name": "drill-box", "docker_host": "tcp://192.0.2.50:2375" } ] }
+```bash
+docker network inspect refloat_default \
+  --format '{{(index .IPAM.Config 0).Gateway}}'   # for example 172.25.0.1
+ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
+  -L 172.25.0.1:12375:127.0.0.1:2375 admin@drill-box
 ```
 
-`192.0.2.50` is a documentation-only address (RFC 5737); use the
-drill-box's real LAN address in both places.
+Every container on the Refloat host can reach that address, so all of
+them get the drill-box's Docker engine. Keep the tunnel running as a
+service: Refloat does not open it. If the network is created again, check
+the address. A firewall on the Refloat host may need a rule that lets the
+container network reach the port.
 
-The runner now appears in the Drill Center's "Schedule a drill" form.
-The default local runner keeps using the `drill.runner` `docker_host`.
+Then add the runner in **Settings**, under "Drill runners (remote
+engines)": the name `drill-box` and the Docker host
+`tcp://172.25.0.1:12375`. The same through the API is the settings key
+`drill.runners`:
 
-**One requirement worth stating plainly:** restic still runs on the
-Refloat host and streams restores to the remote engine over the Docker
-API, so **the backup repository must be reachable from the Refloat host**
+```json
+{ "profiles": [ { "name": "drill-box", "docker_host": "tcp://172.25.0.1:12375" } ] }
+```
+
+Over WireGuard, or on a trusted, isolated segment, the proxy can listen on
+the drill-box's address there instead (`"192.0.2.50:2375:2375"`, a
+documentation address), with `tcp://192.0.2.50:2375` as the Docker host.
+Without WireGuard, restored data then crosses the segment in clear.
+
+The runner now appears in the Drill Center's "Schedule a drill" form, for
+manual and scheduled runs. Settings does not test the address: press
+**Run now** once. The default local runner keeps using the `drill.runner`
+`docker_host`.
+
+The backup tool still runs on the Refloat host and streams restores to
+the remote engine over the Docker API, so
+**the backup repository must be reachable from the Refloat host**
 (not only from the drill-box). For a repository that only the second box
 can reach, an in-sandbox restic worker is planned as a follow-up: see
 the drill-plane note in [security-two-plane.md](security-two-plane.md).
 
-`ssh://` addresses are not supported. To avoid exposing a TCP port, forward
-the remote socket with SSH and give `docker_host` the local end, as
-[rehearse.md](rehearse.md) shows.
+### What crosses the network
+
+- **Restored data**, uncompressed: every mapped folder and the database
+  dump go from the Refloat host to the drill-box. An L4 with 200 MiB of
+  files sent 210 MB and received under 1 MB.
+- **Not the images.** The drill-box pulls the ones it lacks from their
+  registry, by digest and without a login. Pull an image from a private
+  registry on the drill-box beforehand. An image without a digest, such as
+  one built on the Refloat host, is never sent either: load it on the
+  drill-box under the same tag, or the drill fails with `start_failure`
+  and "no digest observed".
+
+### When the drill-box cannot be reached
+
+The drill fails with `start_failure` and `Cannot connect to the Docker
+daemon at tcp://172.25.0.1:12375`. If the connection breaks while a drill
+runs, that drill fails and its sandbox stays on the drill-box, with the
+restored data, until the drill runs again or
+[the orphan collection](drills.md#interrupted-drills) removes it.
+
+`ssh://` addresses are not supported. The form with a forwarded Unix
+socket in [rehearse.md](rehearse.md) suits a `refloat` that runs outside a
+container.

@@ -17,11 +17,14 @@ Refloat.
 
 Running Refloat from `deploy/compose.yaml`? Mount the repo into the
 container (e.g. `- ./examples/demo-lab/repo:/backups/demo-repo:ro`) and
-add it under that container path. Refloat runs as uid 65532, while
-restic creates repositories `0700`: grant read access first:
+add it under that container path. Refloat runs as uid and gid 65532, and
+restic keeps its files private to their owner: grant read access now, and
+again after each backup
+([local repositories](../../docs/backup-tools.md#local-repositories)):
 
 ```bash
-chmod -R o+rX repo
+sudo chgrp -R 65532 repo
+sudo chmod -R g+rX repo
 ```
 
 ## What to do with it

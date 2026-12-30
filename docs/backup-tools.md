@@ -24,6 +24,38 @@ Credentials for remote storage, such as `AWS_ACCESS_KEY_ID` and
 `BORG_RSH` for an ssh key, go in the repository's extra environment
 (`env` in `POST /api/v1/repos`). They are stored encrypted too.
 
+## Local repositories
+
+A repository on the Docker host has to be mounted into the container, and
+readable by the user Refloat runs as: uid and gid 65532 in the image.
+restic, borg and kopia keep the files they write private to their owner,
+so each backup can add files that Refloat may not read. End your backup
+job with these two commands, run as root:
+
+```bash
+chgrp -R 65532 /srv/backups/app
+chmod -R g+rX /srv/backups/app
+```
+
+They let group 65532 read the repository. They give it no write access,
+and nothing to other users.
+
+A job that does not run as root can use the same commands once its user
+is a member of that group, from its next login on:
+
+```bash
+sudo groupadd -g 65532 refloat
+sudo usermod -aG refloat backup-user
+```
+
+A `:ro` mount suits restic and kopia. Leave `:ro` out for borg:
+`borg check` opens the repository's config for writing, and stops when the
+mount refuses it. The permissions above still keep Refloat from writing.
+
+An L1 drill that may not read a file fails with `repo_unreachable` and
+names the file. That is a permission to fix, not damage: do not run the
+repair command the tool may suggest in the transcript.
+
 ## Read-only, per tool
 
 | Tool | How Refloat keeps it read-only |

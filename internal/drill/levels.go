@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -101,6 +102,9 @@ func (e *Engine) runL1(ctx context.Context, rc *runContext) error {
 		if err != nil {
 			if ctx.Err() != nil {
 				return failf(FailBudget, "budget exceeded during check")
+			}
+			if problem := accessProblem(row.URI, out); problem != "" {
+				return failf(FailRepoUnreachable, "repo %s: %s", row.ID, problem)
 			}
 			if unreachable(out) {
 				return failf(FailRepoUnreachable, "repo %s unreachable: %v", row.ID, err)
@@ -365,6 +369,43 @@ func unreachable(out string) bool {
 		}
 	}
 	return false
+}
+
+var (
+	// deniedPath finds the path in a Go or a Python permission error. The
+	// "Permission denied: Failed writing" of borg is a warning, and matches
+	// neither.
+	deniedPath = regexp.MustCompile(`(?:open|stat|lstat|readdir) (\S[^\n]*?): permission denied|PermissionError: \[Errno 13\] Permission denied: '([^'\n]+)'`)
+	// damageFound matches what the tools print about bytes they did read.
+	damageFound = regexp.MustCompile(`(?i)invalid data returned|ciphertext verification failed|data integrity error|error decrypting|missing blob`)
+)
+
+// accessProblem explains a failed check that a refused read or a read-only
+// mount cut short. It is empty when the output shows neither, or shows
+// damage too.
+func accessProblem(uri, out string) string {
+	if damageFound.MatchString(out) {
+		return ""
+	}
+	m := deniedPath.FindStringSubmatch(out)
+	switch {
+	case m != nil:
+		who := "the account Refloat uses for this repository"
+		for _, prefix := range []string{"filesystem:", "local:", "file://"} {
+			uri = strings.TrimPrefix(uri, prefix)
+		}
+		if filepath.IsAbs(uri) {
+			who = fmt.Sprintf("the user Refloat runs as (uid %d, gid %d)", os.Getuid(), os.Getgid())
+		}
+		return fmt.Sprintf("%s may not read %s, so the check could not finish. This is not a sign of damage. "+
+			"Do not repair the repository: give that user read access to all of its files, again after each backup "+
+			"(docs/backup-tools.md, \"Local repositories\")", who, m[1]+m[2])
+	case strings.Contains(out, "Read-only file system"):
+		return "borg check has to open the repository's config for writing, and the repository is mounted read-only. " +
+			"Do not repair the repository: mount it without :ro, and let the file permissions keep Refloat from writing " +
+			"(docs/backup-tools.md, \"Local repositories\")"
+	}
+	return ""
 }
 
 func humanBytes(n int64) string {

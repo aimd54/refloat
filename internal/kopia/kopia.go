@@ -137,7 +137,8 @@ func (r *Runner) exec(ctx context.Context, repo backup.Repo, args ...string) ([]
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("kopia %s: %w: %s", strings.Join(args[:min(2, len(args))], " "), err, backup.Tail(strings.TrimSpace(stderr.String()), 500))
+		// kopia names the storage path twice before it gives the cause.
+		return nil, fmt.Errorf("kopia %s: %w: %s", strings.Join(args[:min(2, len(args))], " "), err, backup.Tail(strings.TrimSpace(stderr.String()), 2000))
 	}
 	return stdout.Bytes(), nil
 }

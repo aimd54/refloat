@@ -55,8 +55,8 @@ The first-run wizard walks through:
    address and password (stored age-encrypted, only ever handed to the
    tool's own process; see [backup tools](backup-tools.md)). For restic, remote
    URIs (`s3:`, `rest:`, `sftp:`) work as-is; a **local** repo must be
-   mounted into the container *and* readable by uid 65532: restic
-   creates repositories `0700`, so run `chmod -R o+rX <repo>` once.
+   mounted into the container *and* readable by group 65532, after every
+   backup: see [local repositories](backup-tools.md#local-repositories).
 3. **Live inventory**: services synthesized from Compose projects.
 4. **Triage**: confirm which backup paths belong to which services.
    This is the moment "probably backed up" becomes a **measured RPO**.

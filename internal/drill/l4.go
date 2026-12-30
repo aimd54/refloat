@@ -110,7 +110,7 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 	// Database dump discovery is optional at L4: a stack whose state
 	// lives entirely in restored volumes has nothing to stream.
 	var dumpRepo *backup.Repo
-	dump, dumpRepo, err = e.findNewestDump(ctx, subjects, rc)
+	dump, dumpRepo, err = e.findNewestDump(ctx, subjects, rc, plan.runsEngine)
 	if err != nil {
 		if Classify(err) != FailSnapshotMissing {
 			return err
@@ -522,6 +522,17 @@ func (p *l4Plan) dumpServer(dump *dumpCandidate) (*l4Container, error) {
 		return nil, failf(FailRestore, "database dump %s was not restored: %s and %s could both take it", dump.path, fresh[0].Name, fresh[1].Name)
 	}
 	return fresh[0], nil
+}
+
+// runsEngine reports whether the stack has a server that dumps of the engine
+// are made for. MariaDB and MySQL count as one.
+func (p *l4Plan) runsEngine(engine string) bool {
+	return slices.ContainsFunc(p.Containers, func(ct l4Container) bool {
+		if engine == "postgres" {
+			return ct.isPostgres()
+		}
+		return ct.mysqlFlavor() != ""
+	})
 }
 
 // unappliedDump judges a dump that no container received. It

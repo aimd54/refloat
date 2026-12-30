@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aimd54/refloat/internal/secret"
 	"github.com/aimd54/refloat/internal/store"
@@ -359,5 +360,39 @@ func TestL4MySQLDatabaseNameMissing(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestL4MySQLBakDump loads a dump named .bak, and leaves alone newer .bak
+// files that hold no dump or one of another engine.
+func TestL4MySQLBakDump(t *testing.T) {
+	docker := dockerAvailable(t)
+	defer docker.Close()
+	for _, s := range mysqlDrillServers {
+		t.Run(s.name, func(t *testing.T) {
+			h := newL4FixtureWith(t, func(lab string) {
+				s.production(t, lab, "shop")
+				dumps := filepath.Join(lab, "dumps")
+				if err := os.Rename(filepath.Join(dumps, "shop.sql"), filepath.Join(dumps, "shop.bak")); err != nil {
+					t.Fatal(err)
+				}
+				later := time.Now().Add(time.Hour)
+				for name, content := range map[string]string{"app.db.bak": sqliteBak, "other.bak": fixtureDump} {
+					p := filepath.Join(dumps, name)
+					if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Chtimes(p, later, later); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}, s.stack, []string{"dumps"})
+			run := h.runDrill(t, 4)
+			defer func() { _, _ = docker.RemoveDrillObjects(context.Background(), 0) }()
+			metrics := requireMySQLDrillPassed(t, docker, &run)
+			if file, _ := metrics["dump_file"].(string); !strings.HasSuffix(file, "/dumps/shop.bak") {
+				t.Errorf("dump_file = %v", metrics["dump_file"])
+			}
+		})
 	}
 }

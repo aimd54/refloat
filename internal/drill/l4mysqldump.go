@@ -37,15 +37,8 @@ const (
 // or "mysql", from its first bytes, gzipped or not. It returns "" when they
 // do not tell.
 func sniffDumpEngine(head []byte) string {
-	if isGzip(head) {
-		zr, err := gzip.NewReader(bytes.NewReader(head))
-		if err != nil {
-			return ""
-		}
-		// The head ends mid-stream: what comes out before the error is enough.
-		head, _ = io.ReadAll(io.LimitReader(zr, 64<<10))
-	}
-	if bytes.HasPrefix(head, []byte("PGDMP")) {
+	head = gunzipHead(head)
+	if isPGCustom(head) || isPGTar(head) {
 		return "postgres"
 	}
 	head = bytes.TrimPrefix(head, []byte(utf8BOM))
@@ -68,6 +61,21 @@ func sniffDumpEngine(head []byte) string {
 		}
 	}
 	return ""
+}
+
+// gunzipHead decompresses the first bytes of a gzip file and returns any
+// other head as it is.
+func gunzipHead(head []byte) []byte {
+	if !isGzip(head) {
+		return head
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(head))
+	if err != nil {
+		return nil
+	}
+	// The head ends mid-stream: what comes out before the error is enough.
+	plain, _ := io.ReadAll(io.LimitReader(zr, 64<<10))
+	return plain
 }
 
 func isGzip(head []byte) bool {

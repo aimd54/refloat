@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +31,13 @@ const DefaultPostgresImage = "docker.io/library/postgres:16-alpine@sha256:57c72f
 // bytes second).
 var dumpExtensions = []string{".sql", ".sql.gz", ".dump", ".pgdump", ".pg_dump", ".backup"}
 
+// bakExtension names dumps and many other files: one is taken for a dump
+// only when its first bytes say so.
+const bakExtension = ".bak"
+
+// maxBakReads bounds how many .bak files a drill opens in search of a dump.
+const maxBakReads = 20
+
 // runL3 proves the newest database dump actually restores: an ephemeral
 // digest-pinned postgres on an egress-denied network, the dump streamed
 // from the repository straight into psql/pg_restore (never touching
@@ -44,7 +52,7 @@ func (e *Engine) runL3(ctx context.Context, rc *runContext) error {
 		return failf(FailSnapshotMissing, "service %s has no confirmed backup mapping", rc.service.Name)
 	}
 	// Find the newest dump artifact across mapped snapshots.
-	dump, repo, err := e.findNewestDump(ctx, subjects, rc)
+	dump, repo, err := e.findNewestDump(ctx, subjects, rc, func(engine string) bool { return engine == "postgres" })
 	if err != nil {
 		return err
 	}
@@ -179,14 +187,16 @@ type dumpCandidate struct {
 	snapshotID string
 	size       int64
 	mtime      time.Time
-	format     string // sql | custom | gzip
+	format     string // sql | custom | tar, after "gzip " when compressed; gzip is compressed SQL
 	engine     string // postgres | mariadb | mysql, "" when unknown
 }
 
 func (d dumpCandidate) restoreCommand(user, db string) []string {
 	switch d.format {
-	case "custom":
+	case "custom", "tar":
 		return []string{"pg_restore", "-U", user, "-d", db, "--no-owner", "--no-acl"}
+	case "gzip custom", "gzip tar":
+		return []string{"sh", "-c", fmt.Sprintf("gunzip -c | pg_restore -U %s -d %s --no-owner --no-acl", user, db)}
 	case "gzip":
 		return []string{"sh", "-c", fmt.Sprintf("gunzip -c | psql -q -U %s -d %s", user, db)}
 	default:
@@ -194,9 +204,15 @@ func (d dumpCandidate) restoreCommand(user, db string) []string {
 	}
 }
 
-func (e *Engine) findNewestDump(ctx context.Context, subjects []mapping.Subject, rc *runContext) (*dumpCandidate, *backup.Repo, error) {
-	var best *dumpCandidate
-	var bestRepo *backup.Repo
+// findNewestDump picks the newest dump in the mapped snapshots. Its name
+// decides, except for a .bak file: that one must start like a dump of an
+// engine that loads accepts.
+func (e *Engine) findNewestDump(ctx context.Context, subjects []mapping.Subject, rc *runContext, loads func(engine string) bool) (*dumpCandidate, *backup.Repo, error) {
+	type found struct {
+		dumpCandidate
+		repo *backup.Repo
+	}
+	var candidates []found
 	for _, subj := range subjects {
 		row, err := e.st.BackupRepoByID(subj.RepoID)
 		if err != nil || row == nil {
@@ -219,7 +235,7 @@ func (e *Engine) findNewestDump(ctx context.Context, subjects []mapping.Subject,
 			return nil, nil, failf(FailRepoUnreachable, "%s ls: %v", kindName(*row), err)
 		}
 		for _, entry := range entries {
-			if !isDumpName(entry.Path) {
+			if !isDumpName(entry.Path) && !isBakName(entry.Path) {
 				continue
 			}
 			// A zero-byte "dump" (a cron that touched the file and
@@ -228,31 +244,61 @@ func (e *Engine) findNewestDump(ctx context.Context, subjects []mapping.Subject,
 				rc.evidence.Step("discover", "skipping empty dump artifact", entry.Path, nil)
 				continue
 			}
-			// Equal mtimes happen when dumps were staged with cp;
-			// timestamped names sort chronologically, so the
-			// lexicographically-later path is the newer dump.
-			if best == nil || entry.MTime.After(best.mtime) ||
-				(entry.MTime.Equal(best.mtime) && entry.Path > best.path) {
-				best = &dumpCandidate{tool: runner, path: entry.Path, snapshotID: snapID, size: entry.Size, mtime: entry.MTime}
-				bestRepo = repo
-			}
+			candidates = append(candidates, found{repo: repo, dumpCandidate: dumpCandidate{
+				tool: runner, path: entry.Path, snapshotID: snapID, size: entry.Size, mtime: entry.MTime}})
 		}
 	}
-	if best == nil {
-		return nil, nil, failf(FailSnapshotMissing,
-			"no database dump artifact (%s) found in mapped snapshots of service %s",
-			strings.Join(dumpExtensions, ", "), rc.service.Name)
-	}
+	// Equal mtimes happen when dumps were staged with cp;
+	// timestamped names sort chronologically, so the
+	// lexicographically-later path is the newer dump.
+	slices.SortStableFunc(candidates, func(a, b found) int {
+		if c := b.mtime.Compare(a.mtime); c != 0 {
+			return c
+		}
+		return strings.Compare(b.path, a.path)
+	})
 
-	head, err := best.tool.DumpHead(ctx, *bestRepo, best.snapshotID, best.path, dumpSniffBytes)
-	if err != nil {
-		return nil, nil, failf(FailRestore, "read dump head: %v", err)
+	bakReads := 0
+	for i := range candidates {
+		best := &candidates[i]
+		bak := isBakName(best.path)
+		if bak {
+			if bakReads++; bakReads > maxBakReads {
+				if bakReads == maxBakReads+1 {
+					rc.evidence.Step("discover", fmt.Sprintf("ignoring .bak files older than the newest %d", maxBakReads), best.path, nil)
+				}
+				continue
+			}
+		}
+		head, err := best.tool.DumpHead(ctx, *best.repo, best.snapshotID, best.path, dumpSniffBytes)
+		if err != nil {
+			if bak && ctx.Err() == nil {
+				rc.evidence.Step("discover", "ignoring a .bak file that cannot be read", best.path, err)
+				continue
+			}
+			return nil, nil, failf(FailRestore, "read dump head: %v", err)
+		}
+		best.format = detectDumpFormat(best.path, head)
+		best.engine = sniffDumpEngine(head)
+		if bak && (best.engine == "" || !loads(best.engine)) {
+			reason := "it does not start like a PostgreSQL, MariaDB or MySQL dump"
+			if best.engine != "" {
+				reason = "no server in this drill loads a " + best.engine + " dump"
+			}
+			rc.evidence.Step("discover", "ignoring a .bak file: "+reason, best.path, nil)
+			continue
+		}
+		rc.evidence.Step("discover", "newest dump artifact selected",
+			fmt.Sprintf("%s (%s, %s, modified %s)", best.path, best.format, humanBytes(best.size), best.mtime.UTC().Format(time.RFC3339)), nil)
+		return &best.dumpCandidate, best.repo, nil
 	}
-	best.format = detectDumpFormat(best.path, head)
-	best.engine = sniffDumpEngine(head)
-	rc.evidence.Step("discover", "newest dump artifact selected",
-		fmt.Sprintf("%s (%s, %s, modified %s)", best.path, best.format, humanBytes(best.size), best.mtime.UTC().Format(time.RFC3339)), nil)
-	return best, bestRepo, nil
+	return nil, nil, failf(FailSnapshotMissing,
+		"no database dump artifact (%s, or %s with a dump in it) found in mapped snapshots of service %s",
+		strings.Join(dumpExtensions, ", "), bakExtension, rc.service.Name)
+}
+
+func isBakName(p string) bool {
+	return strings.HasSuffix(strings.ToLower(p), bakExtension)
 }
 
 func isDumpName(p string) bool {
@@ -265,17 +311,31 @@ func isDumpName(p string) bool {
 	return false
 }
 
-// detectDumpFormat sniffs pg_dump formats: PGDMP magic → custom,
-// gzip magic → gzip, else plain SQL.
+// detectDumpFormat tells the pg_dump formats apart by their first bytes, and
+// whether they are compressed. Anything else is plain SQL.
 func detectDumpFormat(name string, head []byte) string {
-	if bytes.HasPrefix(head, []byte("PGDMP")) {
-		return "custom"
+	_ = name
+	format := "sql"
+	switch plain := gunzipHead(head); {
+	case isPGCustom(plain):
+		format = "custom"
+	case isPGTar(plain):
+		format = "tar"
 	}
-	if len(head) >= 2 && head[0] == 0x1f && head[1] == 0x8b {
+	switch {
+	case !isGzip(head):
+		return format
+	case format == "sql":
 		return "gzip"
 	}
-	_ = name
-	return "sql"
+	return "gzip " + format
+}
+
+func isPGCustom(head []byte) bool { return bytes.HasPrefix(head, []byte("PGDMP")) }
+
+// isPGTar matches pg_dump's tar format, which starts with the file toc.dat.
+func isPGTar(head []byte) bool {
+	return bytes.HasPrefix(head, []byte("toc.dat\x00")) && isTarHeader(head)
 }
 
 // initServerMark is what readyQuery returns from a server that looks like

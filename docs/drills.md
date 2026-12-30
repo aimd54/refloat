@@ -19,6 +19,15 @@ job that has been dumping errors, or truncated dumps that restore zero
 tables. A dump that "restores" but contains no data **fails** the drill
 (`probe_failure`).
 
+L3 and L4 take the newest dump they find. Files named `.sql`, `.sql.gz`,
+`.dump`, `.pgdump`, `.pg_dump` or `.backup` are dumps by their name. A
+`.bak` file is one only if it starts like the output of `pg_dump`,
+`pg_dumpall`, `mariadb-dump` or `mysqldump`, compressed with gzip or not,
+and if L3, or a server of the stack in L4, loads dumps of that engine. A
+dump made with `--skip-comments` or `--compact` may not be recognised under
+that name. The transcript lists the `.bak` files that were ignored. Only
+the 20 newest are read.
+
 L4 is the whole hypothesis at once: not "can the config be rebuilt" and
 "can the data be restored" as separate proofs, but *does the actual
 application come back and answer*. It composes the earlier levels

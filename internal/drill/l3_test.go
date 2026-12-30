@@ -8,7 +8,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -29,6 +32,11 @@ func TestDetectDumpFormat(t *testing.T) {
 		{"db.sql.gz", []byte{0x1f, 0x8b, 0x08}, "gzip"},
 		{"db.sql", []byte("-- PostgreSQL database dump"), "sql"},
 		{"weird.backup", []byte("SET statement_timeout"), "sql"},
+		{"db.bak", []byte(gzipped(t, "-- PostgreSQL database dump")), "gzip"},
+		{"db.bak", []byte(gzipped(t, "PGDMP\x01")), "gzip custom"},
+		{"db.bak", pgTarHead(t, "toc.dat"), "tar"},
+		{"db.bak", []byte(gzipped(t, string(pgTarHead(t, "toc.dat")))), "gzip tar"},
+		{"files.bak", pgTarHead(t, "etc/app.conf"), "sql"},
 	}
 	for _, c := range cases {
 		if got := detectDumpFormat(c.name, c.head); got != c.want {
@@ -37,12 +45,31 @@ func TestDetectDumpFormat(t *testing.T) {
 	}
 }
 
+// pgTarHead is the start of a tar whose first file has the given name.
+// pg_dump puts toc.dat first.
+func pgTarHead(t *testing.T, first string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := tw.WriteHeader(&tar.Header{Name: first, Mode: 0o600, Size: 5, Format: tar.FormatUSTAR}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte("PGDMP")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
 func TestIsDumpName(t *testing.T) {
 	for name, want := range map[string]bool{
 		"/srv/app/backup/db.sql":      true,
 		"/srv/app/backup/db.sql.gz":   true,
 		"/srv/app/nightly.pgdump":     true,
 		"/srv/app/db.dump":            true,
+		"/srv/app/db.bak":             false,
 		"/srv/app/photo.jpg":          false,
 		"/srv/app/config.yaml":        false,
 		"/srv/app/sqlite.db":          false,
@@ -275,6 +302,176 @@ func TestWaitPostgresReadyOutlastsInit(t *testing.T) {
 			}
 			if out, code, err := docker.Exec(ctx, id, []string{"psql", "-U", "demo", "-d", "demoapp", "-tAc", "SELECT 1"}, nil, nil); err != nil || code != 0 {
 				t.Errorf("query after ready: exit %d, %v (%s)", code, err, out)
+			}
+		})
+	}
+}
+
+// Invented contents of .bak files that hold no dump.
+const (
+	sqliteBak    = "SQLite format 3\x00\x10\x00\x01\x01"
+	sqlServerBak = "TAPE\x00\x00\x03\x00\x8c\x00\x0e\x01"
+	configBak    = "listen_port: 8080\n# next to the PostgreSQL database dump\n"
+)
+
+// TestFindNewestDumpBak: a .bak file counts as a dump only for what it holds,
+// and only on a server that can load it.
+func TestFindNewestDumpBak(t *testing.T) {
+	const pg, my = "--\n-- PostgreSQL database dump\n--\n", testDump
+	postgresOnly := func(engine string) bool { return engine == "postgres" }
+	mysqlOnly := func(engine string) bool { return engine == "mariadb" || engine == "mysql" }
+	many := []string{"old.sql=" + pg}
+	for i := range maxBakReads + 5 {
+		many = append(many, fmt.Sprintf("conf-%02d.bak=%s", i, configBak))
+	}
+	for _, c := range []struct {
+		name  string
+		files []string // name=content, oldest first
+		loads func(string) bool
+		want  string // the file chosen, "" for none
+	}{
+		{"postgres dump", []string{"db.bak=" + pg}, postgresOnly, "db.bak"},
+		{"upper case", []string{"DB.BAK=" + pg}, postgresOnly, "DB.BAK"},
+		{"custom format", []string{"db.bak=PGDMP\x01\x0f"}, postgresOnly, "db.bak"},
+		{"tar format", []string{"db.bak=" + string(pgTarHead(t, "toc.dat"))}, postgresOnly, "db.bak"},
+		{"compressed", []string{"db.bak=" + gzipped(t, pg)}, postgresOnly, "db.bak"},
+		{"mariadb dump", []string{"db.bak=" + testSandboxLine + " \n" + my}, mysqlOnly, "db.bak"},
+		{"newest dump wins", []string{"a.bak=" + pg, "b.sql=" + pg, "c.bak=" + pg}, postgresOnly, "c.bak"},
+		{"newer known name wins", []string{"a.bak=" + pg, "b.sql=" + pg}, postgresOnly, "b.sql"},
+		{"other files are ignored", []string{"db.sql=" + pg, "app.db.bak=" + sqliteBak, "mssql.bak=" + sqlServerBak, "conf.bak=" + configBak,
+			"files.bak=" + string(pgTarHead(t, "etc/app.conf")), "zipped.bak=" + gzipped(t, configBak), "empty.bak="}, postgresOnly, "db.sql"},
+		{"only other files", []string{"app.db.bak=" + sqliteBak, "mssql.bak=" + sqlServerBak, "conf.bak=" + configBak}, postgresOnly, ""},
+		{"dump of another engine", []string{"db.sql=" + my, "pg.bak=" + pg}, mysqlOnly, "db.sql"},
+		{"the reverse", []string{"db.sql=" + pg, "my.bak=" + my}, postgresOnly, "db.sql"},
+		{"too many to read", many, postgresOnly, "old.sql"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			began := time.Now().Add(-24 * time.Hour)
+			h := newL4FixtureWith(t, func(lab string) {
+				if err := os.MkdirAll(filepath.Join(lab, "dumps"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				for i, file := range c.files {
+					name, content, _ := strings.Cut(file, "=")
+					p := filepath.Join(lab, "dumps", name)
+					if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					at := began.Add(time.Duration(i) * time.Minute)
+					if err := os.Chtimes(p, at, at); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}, func(string) []l4Node { return nil }, []string{"dumps"})
+			subjects, err := h.engine.confirmedSubjects(h.svcID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec, err := newRecorder(t.TempDir(), "run-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dump, _, err := h.engine.findNewestDump(context.Background(), subjects, &runContext{evidence: rec}, c.loads)
+			if c.want == "" {
+				if Classify(err) != FailSnapshotMissing {
+					t.Fatalf("findNewestDump() = %+v, %v; want a %s", dump, err, FailSnapshotMissing)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := filepath.Base(dump.path); got != c.want {
+				t.Errorf("chose %s; want %s", got, c.want)
+			}
+		})
+	}
+}
+
+// pgDumpsAsBak writes one real dump per format into dir as FORMAT/app.bak.
+func pgDumpsAsBak(t *testing.T, dir string) {
+	t.Helper()
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("docker CLI unavailable")
+	}
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	const script = `set -e
+docker-entrypoint.sh postgres >/tmp/log 2>&1 &
+n=0
+until psql -h 127.0.0.1 -U postgres -c 'SELECT 1' >/dev/null 2>&1; do
+  n=$((n+1)); [ $n -lt 90 ] || { tail -n 20 /tmp/log; exit 1; }; sleep 1
+done
+psql -q -v ON_ERROR_STOP=1 -U postgres -c "CREATE TABLE items (id integer PRIMARY KEY, label text)" -c "INSERT INTO items VALUES (1,'anchor'),(2,'buoy'),(3,'keel')"
+cd /out
+mkdir sql gzip custom tar gzip-custom all
+pg_dump -U postgres >sql/app.bak
+pg_dump -U postgres | gzip >gzip/app.bak
+pg_dump -U postgres -Fc >custom/app.bak
+pg_dump -U postgres -Ft >tar/app.bak
+pg_dump -U postgres -Fc | gzip >gzip-custom/app.bak
+pg_dumpall -U postgres >all/app.bak
+chmod -R a+rwX .
+`
+	out, err := exec.Command("docker", "run", "--rm", "--label", DrillLabel+"=true", "-e", "POSTGRES_HOST_AUTH_METHOD=trust",
+		"-v", dir+":/out", "--entrypoint", "sh", DefaultPostgresImage, "-c", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("build the postgres dumps: %v\n%s", err, out)
+	}
+}
+
+// TestL3BakDumpRestores restores each pg_dump format named .bak, beside a
+// newer .bak that is no dump.
+func TestL3BakDumpRestores(t *testing.T) {
+	docker := dockerAvailable(t)
+	defer docker.Close()
+	dir := t.TempDir()
+	pgDumpsAsBak(t, dir)
+	for name, format := range map[string]string{
+		"sql": "sql", "gzip": "gzip", "custom": "custom", "tar": "tar", "gzip-custom": "gzip custom", "all": "sql",
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join(dir, name, "app.bak"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := newL4FixtureWith(t, func(lab string) {
+				if err := os.MkdirAll(filepath.Join(lab, "dumps"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				for file, content := range map[string]string{"app.bak": string(raw), "app.db.bak": sqliteBak} {
+					if err := os.WriteFile(filepath.Join(lab, "dumps", file), []byte(content), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				old := time.Now().Add(-time.Hour)
+				if err := os.Chtimes(filepath.Join(lab, "dumps", "app.bak"), old, old); err != nil {
+					t.Fatal(err)
+				}
+			}, func(string) []l4Node {
+				return []l4Node{{key: "e1/container/demo/db/1", attrs: map[string]any{"name": "demo-db-1", "image": "postgres:16"}}}
+			}, []string{"dumps"})
+			h.engine.SetProbes(probeLibForTest(t, "postgres*", "3"))
+			run := h.runDrill(t, 3)
+			defer func() { _, _ = docker.RemoveDrillObjects(context.Background(), 0) }()
+			transcript := bundleText(t, &run, "transcript.jsonl")
+			if run.Status != "passed" {
+				t.Fatalf("L3 = %s (%s): %s\n%s", run.Status, run.FailureKind, run.Summary, transcript)
+			}
+			var metrics map[string]any
+			if err := json.Unmarshal(run.Metrics, &metrics); err != nil {
+				t.Fatal(err)
+			}
+			if metrics["dump_format"] != format || metrics["tables_found"] != 1.0 {
+				t.Errorf("metrics = %v; want format %q and 1 table", metrics, format)
+			}
+			if !strings.Contains(transcript, "check:items-present") {
+				t.Errorf("the rows were not checked:\n%s", transcript)
+			}
+			if !strings.Contains(transcript, "app.db.bak") {
+				t.Errorf("the ignored .bak is not on the record:\n%s", transcript)
 			}
 		})
 	}

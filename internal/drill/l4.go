@@ -89,11 +89,7 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 	}
 
 	spec := e.matchSpecForService(rc.service.ID)
-	suffix := rc.drill.ID
-	if len(suffix) > 8 {
-		suffix = suffix[:8]
-	}
-	base := DrillPrefix + "l4-" + suffix
+	base := sandboxBase(4, rc.drill.ID)
 
 	plan, err := buildL4Plan(base, members, deps, subjects, specOrder(spec))
 	if err != nil {
@@ -155,6 +151,9 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 		}
 	}
 
+	if err := clearSandbox(ctx, docker, base, rc); err != nil {
+		return err
+	}
 	netName := base + "-net"
 	if _, err := docker.CreateNetwork(ctx, netName); err != nil {
 		return failf(FailStart, "create sandbox network: %v", err)

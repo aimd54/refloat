@@ -75,16 +75,15 @@ func (e *Engine) runL3(ctx context.Context, rc *runContext) error {
 	}
 	rc.evidence.Step("image", "ensure digest-pinned postgres", image, nil)
 
-	suffix := rc.drill.ID
-	if len(suffix) > 8 {
-		suffix = suffix[:8]
-	}
-	base := DrillPrefix + "l3-" + suffix
+	base := sandboxBase(3, rc.drill.ID)
 	netName, volName, ctName := base+"-net", base+"-pgdata", base+"-pg"
 
 	pgPassword := randomHex(16)
 	rc.evidence.AddSecret(pgPassword)
 
+	if err := clearSandbox(ctx, docker, base, rc); err != nil {
+		return err
+	}
 	if _, err := docker.CreateNetwork(ctx, netName); err != nil {
 		return failf(FailStart, "create sandbox network: %v", err)
 	}

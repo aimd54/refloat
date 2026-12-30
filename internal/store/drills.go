@@ -158,6 +158,7 @@ type DrillRunFilter struct {
 	DrillID   string
 	ServiceID string
 	Since     string // started_at >= Since (timestamps sort lexicographically)
+	Status    string
 	Limit     int
 }
 
@@ -175,6 +176,10 @@ func (s *Store) ListDrillRuns(f DrillRunFilter) ([]DrillRun, error) {
 	if f.Since != "" {
 		q += ` AND r.started_at >= ?`
 		args = append(args, f.Since)
+	}
+	if f.Status != "" {
+		q += ` AND r.status = ?`
+		args = append(args, f.Status)
 	}
 	q += ` ORDER BY r.started_at DESC`
 	limit := f.Limit

@@ -69,6 +69,9 @@ type Engine struct {
 	// sem enforces the design's concurrency budget: one drill at a time.
 	sem chan struct{}
 
+	// created separates this process's runs from those a previous one left.
+	created string
+
 	mu      sync.Mutex
 	cron    *cron.Cron
 	entries map[string]cron.EntryID // drill id → cron entry
@@ -83,6 +86,7 @@ func NewEngine(st *store.Store, g *graph.Service, box *secret.Box, bus Publisher
 		serverErrorGrace: time.Minute,
 		listTimeout:      defaultListTimeout,
 		settle:           l4Settle,
+		created:          store.Now(),
 
 		entries: map[string]cron.EntryID{},
 		running: map[string]bool{},
@@ -132,9 +136,13 @@ func ValidateSchedule(expr string) error {
 	return err
 }
 
-// Start garbage-collects drill orphans, loads schedules, and runs the
-// cron loop until ctx is done.
+// Start clears up the runs a previous process left unfinished,
+// garbage-collects drill orphans, loads schedules, and runs the cron loop
+// until ctx is done.
 func (e *Engine) Start(ctx context.Context) {
+	if err := e.closeInterrupted(ctx); err != nil {
+		e.log.Warn("interrupted drill runs not closed", "err", err)
+	}
 	if err := e.gcOrphans(ctx); err != nil {
 		e.log.Warn("drill orphan GC failed (drill runner unavailable?)", "err", err)
 	}

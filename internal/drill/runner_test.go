@@ -91,6 +91,14 @@ func TestL4ViaNamedRunner(t *testing.T) {
 	if d.Runner != "box-local" {
 		t.Fatalf("drill runner = %q; want box-local", d.Runner)
 	}
+	// What a run cut short by a stop of the service leaves behind.
+	base := sandboxBase(4, d.ID)
+	if _, err := docker.CreateNetwork(context.Background(), base+"-net"); err != nil {
+		t.Fatal(err)
+	}
+	if err := docker.CreateVolume(context.Background(), base+"-v0"); err != nil {
+		t.Fatal(err)
+	}
 	h.engine.execute(d, "manual")
 
 	runs, err := h.st.ListDrillRuns(store.DrillRunFilter{DrillID: d.ID, Limit: 1})

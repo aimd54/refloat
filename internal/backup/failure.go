@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -48,40 +49,90 @@ func (r Repo) Reason(err error) string {
 	return r.Scrub(err.Error())
 }
 
-// minEnvSecret is the length under which an environment value ("1",
-// "yes") is too common a word to remove from a text.
-const minEnvSecret = 4
+// minSecretPart is the length under which an environment value ("1",
+// "yes") or a part of a password is too common a word to remove from a
+// text.
+const minSecretPart = 4
 
 // Scrub removes the repository's password, environment values and URI
-// credentials from a text, as written, URL-encoded or in a quoted
-// string.
+// credentials from a text, in every form Secrets lists.
 func (r Repo) Scrub(text string) string {
-	values := []string{r.Password}
-	for _, v := range r.Env {
-		if len(v) >= minEnvSecret {
-			values = append(values, v)
-		}
+	var pairs []string
+	// Go names what follows the host's colon as the port, up to the first
+	// separator, however short.
+	if head := uriPassword(r.URI); head != "" && !portPrefix.MatchString(head) {
+		head = head[:strings.IndexAny(head+"/", "/?#")]
+		pairs = append(pairs, `":`+quoted(head)+`" after host`, `":`+secret.Redacted+`" after host`)
 	}
-	values = append(values, uriPassword(r.URI))
-
-	seen := map[string]bool{"": true}
-	var forms []string
-	for _, v := range values {
-		quoted := strconv.Quote(v)
-		for _, f := range []string{v, url.QueryEscape(v), url.PathEscape(v), url.UserPassword("", v).String()[1:], quoted[1 : len(quoted)-1]} {
-			if !seen[f] {
-				seen[f] = true
-				forms = append(forms, f)
-			}
-		}
-	}
-	sort.Slice(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
-	pairs := make([]string, 0, 2*len(forms))
-	for _, f := range forms {
+	for _, f := range r.Secrets() {
 		pairs = append(pairs, f, secret.Redacted)
 	}
 	return secret.SanitizeText(strings.NewReplacer(pairs...).Replace(text))
 }
+
+// Secrets lists the texts that give away the repository's credentials,
+// longest first: each value as written, URL-encoded or decoded, in a
+// quoted string or without the space around it, and the parts of a
+// password in the URI that a tool may print alone.
+func (r Repo) Secrets() []string {
+	seen := map[string]bool{"": true}
+	var forms []string
+	add := func(minLen int, values ...string) {
+		for _, v := range values {
+			if len(v) >= minLen && !seen[v] {
+				seen[v] = true
+				forms = append(forms, v)
+			}
+		}
+	}
+	addValue := func(minLen int, v string) {
+		if len(v) < minLen {
+			return
+		}
+		add(0, v, url.QueryEscape(v), url.PathEscape(v), url.UserPassword("", v).String()[1:], quoted(v))
+		add(minSecretPart, strings.TrimSpace(v), jsonEscaped(v))
+		if d, err := url.PathUnescape(v); err == nil {
+			add(minSecretPart, d, quoted(d), jsonEscaped(d))
+		}
+	}
+
+	addValue(0, r.Password)
+	for _, v := range r.Env {
+		addValue(minSecretPart, v)
+	}
+	pw := uriPassword(r.URI)
+	addValue(0, pw)
+	if !portPrefix.MatchString(pw) {
+		// A URL ends its credentials at the first of / ? #, and some
+		// tools at the first @.
+		addValue(minSecretPart, pw[:strings.IndexAny(pw+"/", "/?#")])
+		addValue(minSecretPart, pw[:strings.Index(pw+"@", "@")])
+		for _, part := range strings.FieldsFunc(pw, func(c rune) bool { return strings.ContainsRune("/?#@", c) }) {
+			addValue(minSecretPart, part)
+		}
+	}
+	sort.SliceStable(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
+	return forms
+}
+
+// quoted returns v as it stands inside a Go string literal.
+func quoted(v string) string {
+	q := strconv.Quote(v)
+	return q[1 : len(q)-1]
+}
+
+// jsonEscaped returns v as it stands inside a JSON string.
+func jsonEscaped(v string) string {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return ""
+	}
+	return string(raw[1 : len(raw)-1])
+}
+
+// portPrefix matches what follows the colon of host:port/path, which is no
+// password even when the path holds an @.
+var portPrefix = regexp.MustCompile(`^\d{1,5}[/?#]`)
 
 // uriPassword returns the password of scheme://user:password@host, up to
 // the last @, since a password may hold one that was not encoded.
@@ -94,7 +145,10 @@ func uriPassword(uri string) string {
 	if at < 0 {
 		return ""
 	}
-	_, pw, _ := strings.Cut(rest[:at], ":")
+	user, pw, _ := strings.Cut(rest[:at], ":")
+	if strings.ContainsAny(user, "/@") {
+		return ""
+	}
 	return pw
 }
 

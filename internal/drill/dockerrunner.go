@@ -283,8 +283,14 @@ func (r *DockerRunner) RestartContainer(ctx context.Context, id string) error {
 // Exec runs a command inside a drill container, optionally feeding
 // stdin, and returns combined output.
 func (r *DockerRunner) Exec(ctx context.Context, containerID string, cmd []string, stdin io.Reader, env []string) (string, int, error) {
+	return r.ExecAs(ctx, containerID, "", cmd, stdin, env)
+}
+
+// ExecAs is Exec under another user, given as "uid:gid"; empty means the
+// container's own.
+func (r *DockerRunner) ExecAs(ctx context.Context, containerID, user string, cmd []string, stdin io.Reader, env []string) (string, int, error) {
 	execResp, err := r.cli.ExecCreate(ctx, containerID, client.ExecCreateOptions{
-		Cmd: cmd, Env: env, AttachStdout: true, AttachStderr: true, AttachStdin: stdin != nil,
+		User: user, Cmd: cmd, Env: env, AttachStdout: true, AttachStderr: true, AttachStdin: stdin != nil,
 	})
 	if err != nil {
 		return "", -1, err

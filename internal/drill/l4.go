@@ -1512,33 +1512,114 @@ func lastingPostgresUp(ctx context.Context, docker *DockerRunner, ctID string) b
 	return isLastingPostgres(strings.TrimSpace(comm), pidFile)
 }
 
+// postmasterPIDScript prints the postmaster.pid of the server process $1. The
+// server works in its data directory; until it does, $PGDATA is the best guess.
+const postmasterPIDScript = `dir=$PGDATA
+[ -f "/proc/$1/cwd/PG_VERSION" ] && dir=/proc/$1/cwd
+cat "$dir/postmaster.pid"`
+
 // readPostmasterPID returns the content of the postmaster.pid that a running
 // postgres server keeps in its data directory, empty when there is none.
 func readPostmasterPID(ctx context.Context, docker *DockerRunner, ctID string) (string, error) {
-	pidFile, code, err := docker.Exec(ctx, ctID, []string{"sh", "-c", `cat "$PGDATA/postmaster.pid"`}, nil, nil)
+	// cat fails when a process ends while it reads: what it printed is enough.
+	status, _, err := docker.Exec(ctx, ctID, []string{"sh", "-c", "cat /proc/[0-9]*/status"}, nil, nil)
+	if err != nil {
+		return "", err
+	}
+	// Only the server's own user may follow /proc/PID/cwd: root in a
+	// container lacks the capability to do it for another user.
+	pid, user := postgresServerProcess(status)
+	pidFile, code, err := docker.ExecAs(ctx, ctID, user, []string{"sh", "-c", postmasterPIDScript, "sh", pid}, nil, nil)
 	if err != nil || code != 0 {
 		return "", err
 	}
 	return pidFile, nil
 }
 
+// postgresServerProcess finds the postgres server in the concatenated
+// /proc/PID/status files of a container, and returns its process ID and its
+// "uid:gid". Both are empty when no server runs.
+func postgresServerProcess(status string) (pid, user string) {
+	type process struct{ name, pid, parent, uid, gid string }
+	var procs []process
+	names := map[string]string{} // process ID -> name
+	for line := range strings.SplitSeq(status, "\n") {
+		key, value, _ := strings.Cut(line, ":")
+		if key == "Name" {
+			procs = append(procs, process{name: strings.TrimSpace(value)})
+			continue
+		}
+		fields := strings.Fields(value)
+		if len(procs) == 0 || len(fields) == 0 {
+			continue
+		}
+		p := &procs[len(procs)-1]
+		switch key {
+		case "Pid":
+			p.pid = fields[0]
+			names[p.pid] = p.name
+		case "PPid":
+			p.parent = fields[0]
+		case "Uid":
+			p.uid = fields[0]
+		case "Gid":
+			p.gid = fields[0]
+		}
+	}
+	for _, p := range procs {
+		// The server's children carry its name too.
+		if p.name == "postgres" && names[p.parent] != "postgres" && p.uid != "" && p.gid != "" {
+			return p.pid, p.uid + ":" + p.gid
+		}
+	}
+	return "", ""
+}
+
+// postmasterLine returns line n of a postmaster.pid, counted from 1, empty
+// when the file is shorter.
+func postmasterLine(pidFile string, n int) string {
+	lines := strings.Split(pidFile, "\n")
+	if n > len(lines) {
+		return ""
+	}
+	return strings.TrimSpace(lines[n-1])
+}
+
 // postmasterPort returns the port on line 4 of a postmaster.pid, 0 when
 // there is none.
 func postmasterPort(pidFile string) int {
-	lines := strings.Split(pidFile, "\n")
-	if len(lines) < 4 {
-		return 0
-	}
-	port, err := strconv.ParseUint(strings.TrimSpace(lines[3]), 10, 16)
+	port, err := strconv.ParseUint(postmasterLine(pidFile, 4), 10, 16)
 	if err != nil {
 		return 0
 	}
 	return int(port)
 }
 
+// postmasterHost returns what a client in the server's container passes as
+// host: the first socket directory (line 5 of postmaster.pid), or the first
+// listen address (line 6) of a server without a socket. It is empty when the
+// file has neither.
+func postmasterHost(pidFile string) string {
+	dir := postmasterLine(pidFile, 5)
+	switch {
+	case strings.HasPrefix(dir, "/"), strings.HasPrefix(dir, "@"): // @ marks an abstract socket
+		return dir
+	case dir != "": // relative to the data directory
+		return path.Join(postmasterLine(pidFile, 2), dir)
+	}
+	switch addr := postmasterLine(pidFile, 6); addr {
+	case "*", "0.0.0.0":
+		return "127.0.0.1"
+	case "::":
+		return "::1"
+	default:
+		return addr
+	}
+}
+
 // execPGClient runs a postgres client program inside a database container,
-// on the port its server listens on. Without a postmaster.pid the client
-// keeps its own default.
+// on the port and the socket its server listens on. Without a postmaster.pid
+// the client keeps its own defaults.
 func execPGClient(ctx context.Context, docker *DockerRunner, ctID string, cmd []string, stdin io.Reader, env []string) (string, int, error) {
 	pidFile, err := readPostmasterPID(ctx, docker, ctID)
 	if err != nil {
@@ -1546,6 +1627,9 @@ func execPGClient(ctx context.Context, docker *DockerRunner, ctID string, cmd []
 	}
 	if port := postmasterPort(pidFile); port > 0 {
 		env = append(slices.Clone(env), "PGPORT="+strconv.Itoa(port))
+	}
+	if host := postmasterHost(pidFile); host != "" {
+		env = append(slices.Clone(env), "PGHOST="+host)
 	}
 	return docker.Exec(ctx, ctID, cmd, stdin, env)
 }
@@ -1569,19 +1653,12 @@ func (ct l4Container) probePort(ctx context.Context, docker *DockerRunner, ctID 
 // server; under a wrapper that does not, a listen address tells it from the
 // temporary server, which has only a unix socket.
 func isLastingPostgres(comm, pidFile string) bool {
-	lines := strings.Split(pidFile, "\n")
-	line := func(n int) string {
-		if n > len(lines) {
-			return ""
-		}
-		return strings.TrimSpace(lines[n-1])
-	}
 	// Line 6 is the listen address, line 8 the status (PostgreSQL 10 and
-	// later). A server with its data outside PGDATA leaves no file there.
-	if status := line(8); status == "starting" || status == "stopping" {
+	// later).
+	if status := postmasterLine(pidFile, 8); status == "starting" || status == "stopping" {
 		return false
 	}
-	return comm == "postgres" || line(6) != ""
+	return comm == "postgres" || postmasterLine(pidFile, 6) != ""
 }
 
 func firstPort(ports []int, fallback int) int {

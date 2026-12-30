@@ -89,6 +89,15 @@ made with `--skip-comments` or `--compact` has neither, so the
 transcript notes that a dump cut between two statements would go
 unnoticed.
 
+A dump of one database usually does not name it, so L4 loads it into the
+database that the server's environment names: `MARIADB_DATABASE` or
+`MYSQL_DATABASE`, or the file that `MARIADB_DATABASE_FILE` or
+`MYSQL_DATABASE_FILE` points to. That file has to be in the sandbox: a
+Compose secret, or any other file mounted on its own, is not restored, and
+the server does not start without it. The drill then fails and names the
+variable. Set the name itself in the Compose file, since it is not a
+secret, or keep the file in a backed-up folder and mount that folder.
+
 The transcript records an `auth` step for each relaxed server, and the
 run's metrics list them under `db_auth_relaxed`. Why this is safe inside
 the sandbox: [security-two-plane.md](security-two-plane.md#database-auth-inside-the-sandbox).

@@ -278,6 +278,9 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 			if ctx.Err() != nil {
 				return failf(FailBudget, "budget exceeded while waiting for %s", ct.Name)
 			}
+			if missing := ct.missingDatabaseName(docker.LogsTail(ctx, ctID, "10")); missing != "" {
+				return failf(FailStart, "%s did not start: %s", ct.Name, missing)
+			}
 			return failf(FailStart, "%s did not become ready: %v", ct.Name, err)
 		}
 		rc.evidence.Step("boot:"+ct.Name, "started and ready",
@@ -1714,12 +1717,22 @@ func (e *Engine) applyMySQLDump(ctx context.Context, docker *DockerRunner, ctID 
 	if dir = path.Clean(strings.TrimSpace(dir)); plan.restoredAt(ct, dir) {
 		return failf(FailRestore, "database dump %s was not loaded: %s keeps its data in %s, which was restored from a snapshot", dump.path, ct.Name, dir)
 	}
+	db, err := ct.mysqlDatabase(func(file string) (string, error) {
+		out, code, err := docker.Exec(ctx, ctID, []string{"cat", file}, nil, nil)
+		if err == nil && code != 0 {
+			err = fmt.Errorf("cannot read %s in %s", file, ct.Name)
+		}
+		return out, err
+	})
+	if err != nil {
+		return failf(FailRestore, "%v", err)
+	}
 	restoreStart := time.Now()
 	stream, wait, err := dump.tool.DumpStream(ctx, *repo, dump.snapshotID, dump.path)
 	if err != nil {
 		return failf(FailRestore, "open dump stream: %v", err)
 	}
-	args := mysqlImportArgs(ct.mysqlDatabase())
+	args := mysqlImportArgs(db)
 	var out string
 	exitCode := -1
 	reader, readErr := newMySQLDumpReader(stream)
@@ -1740,7 +1753,8 @@ func (e *Engine) applyMySQLDump(ctx context.Context, docker *DockerRunner, ctID 
 	case err != nil:
 		failure = err
 	case exitCode > 0:
-		failure = fmt.Errorf("the client stopped with exit code %d: %s", exitCode, mysqlClientError(out))
+		clientError := mysqlClientError(out)
+		failure = fmt.Errorf("the client stopped with exit code %d: %s%s", exitCode, clientError, ct.unnamedDatabaseHint(clientError))
 	default:
 		failure = firstErr(readErr, streamErr)
 	}

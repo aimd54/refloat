@@ -325,6 +325,7 @@ func TestMySQLImportArgs(t *testing.T) {
 }
 
 func TestMySQLDatabase(t *testing.T) {
+	files := map[string]string{"/run/name": "app\n", "/run/old": "old\n", "/run/bare": "app", "/run/blank": "\n\n", "/run/crlf": "app\r\n"}
 	for _, c := range []struct {
 		name, image string
 		env         []string
@@ -342,9 +343,57 @@ func TestMySQLDatabase(t *testing.T) {
 		{"percona ignores mariadb name", "percona:8.0", []string{"MARIADB_DATABASE=other"}, ""},
 		{"redacted", "mysql:8.4", []string{"MYSQL_DATABASE=" + l4Placeholder}, ""},
 		{"registry path is not the image", "registry.internal/mysql/mariadb:11.8", []string{"MARIADB_DATABASE=app"}, "app"},
+		{"mariadb file", "mariadb:11.8", []string{"MARIADB_DATABASE_FILE=/run/name"}, "app"},
+		{"mysql file on mariadb", "mariadb:11.8", []string{"MYSQL_DATABASE_FILE=/run/name"}, "app"},
+		{"mariadb file wins over the mysql name", "mariadb:11.8", []string{"MYSQL_DATABASE=old", "MARIADB_DATABASE_FILE=/run/name"}, "app"},
+		{"mariadb name wins over the mysql file", "mariadb:11.8", []string{"MYSQL_DATABASE_FILE=/run/old", "MARIADB_DATABASE=app"}, "app"},
+		{"mariadb file wins over the mysql file", "mariadb:11.8", []string{"MYSQL_DATABASE_FILE=/run/old", "MARIADB_DATABASE_FILE=/run/name"}, "app"},
+		{"blank mariadb file", "mariadb:11.8", []string{"MARIADB_DATABASE_FILE=/run/blank", "MYSQL_DATABASE=app"}, "app"},
+		{"empty name beside a file", "mariadb:11.8", []string{"MARIADB_DATABASE=", "MARIADB_DATABASE_FILE=/run/name"}, "app"},
+		{"mysql file", "mysql:8.4", []string{"MYSQL_DATABASE_FILE=/run/name"}, "app"},
+		{"file without a newline", "mysql:8.4", []string{"MYSQL_DATABASE_FILE=/run/bare"}, "app"},
+		{"only newlines are dropped", "mariadb:11.8", []string{"MARIADB_DATABASE_FILE=/run/crlf"}, "app\r"},
+		{"mysql ignores the mariadb file", "mysql:8.4", []string{"MARIADB_DATABASE_FILE=/run/missing", "MYSQL_DATABASE=app"}, "app"},
+		{"unset file", "mysql:8.4", []string{"MYSQL_DATABASE_FILE="}, ""},
 	} {
-		if got := (l4Container{Image: c.image, Env: c.env}).mysqlDatabase(); got != c.want {
-			t.Errorf("%s: mysqlDatabase() = %q; want %q", c.name, got, c.want)
+		got, err := (l4Container{Image: c.image, Env: c.env}).mysqlDatabase(func(file string) (string, error) {
+			if content, ok := files[file]; ok {
+				return content, nil
+			}
+			return "", os.ErrNotExist
+		})
+		if err != nil || got != c.want {
+			t.Errorf("%s: mysqlDatabase() = %q, %v; want %q", c.name, got, err, c.want)
+		}
+	}
+
+	ct := l4Container{Image: "mysql:8.4", Env: []string{"MYSQL_DATABASE_FILE=/run/missing"}}
+	_, err := ct.mysqlDatabase(func(string) (string, error) { return "", os.ErrNotExist })
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "MYSQL_DATABASE_FILE") {
+		t.Errorf("unreadable file: error = %v; want one that names the variable", err)
+	}
+}
+
+func TestMissingDatabaseName(t *testing.T) {
+	const log = "[Note] [Entrypoint]: started.\n/usr/local/bin/docker-entrypoint.sh: line 36: /run/secrets/name: No such file or directory\n"
+	for _, c := range []struct {
+		name, image, env, log string
+		want                  string // the variable to set, "" for no message
+	}{
+		{"mariadb", "mariadb:11.8", "MARIADB_DATABASE_FILE=/run/secrets/name", log, "MARIADB_DATABASE"},
+		{"mysql variable on mariadb", "mariadb:11.8", "MYSQL_DATABASE_FILE=/run/secrets/name", log, "MYSQL_DATABASE"},
+		{"mysql", "mysql:8.4", "MYSQL_DATABASE_FILE=/run/secrets/name", log, "MYSQL_DATABASE"},
+		{"another file is missing", "mysql:8.4", "MYSQL_DATABASE_FILE=/run/name", log, ""},
+		{"password file", "mysql:8.4", "MYSQL_PASSWORD_FILE=/run/secrets/name", log, ""},
+		{"another failure", "mysql:8.4", "MYSQL_DATABASE_FILE=/run/secrets/name", "[ERROR] [Entrypoint]: no password", ""},
+		{"another engine", "postgres:16", "MYSQL_DATABASE_FILE=/run/secrets/name", log, ""},
+	} {
+		got := l4Container{Image: c.image, Env: []string{c.env}}.missingDatabaseName(c.log)
+		if c.want == "" && got != "" {
+			t.Errorf("%s: missingDatabaseName() = %q; want none", c.name, got)
+		}
+		if c.want != "" && (!strings.Contains(got, "/run/secrets/name") || !strings.Contains(got, "Set "+c.want+" ")) {
+			t.Errorf("%s: missingDatabaseName() = %q; want the file and how to set %s", c.name, got, c.want)
 		}
 	}
 }

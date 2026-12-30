@@ -282,3 +282,82 @@ func TestL4MySQLTruncatedDumpFails(t *testing.T) {
 		t.Fatalf("L4 = %s (%s): %s; want a %s naming the missing end line", run.Status, run.FailureKind, run.Summary, FailRestore)
 	}
 }
+
+// namedByFile is stack with the database name in the file db_name of a
+// mounted folder, or with no name at all when variable is empty.
+func (s mysqlDrillServer) namedByFile(variable string) func(lab string) []l4Node {
+	return func(lab string) []l4Node {
+		nodes := s.stack(lab)
+		db := nodes[0].attrs
+		env := []string{}
+		for _, kv := range db["env"].([]string) {
+			if kv != "MYSQL_DATABASE=shop" {
+				env = append(env, kv)
+			}
+		}
+		if variable != "" {
+			env = append(env, variable+"=/run/names/db_name")
+		}
+		db["env"] = env
+		db["mounts"] = append(db["mounts"].([]map[string]any),
+			map[string]any{"type": "bind", "source": filepath.Join(lab, "names"), "destination": "/run/names", "rw": false})
+		return nodes
+	}
+}
+
+// productionWithName is production with a dump of the shop database, which
+// does not name it, and the name in lab/names/db_name.
+func (s mysqlDrillServer) productionWithName(t *testing.T, lab string) {
+	t.Helper()
+	s.production(t, lab, "shop")
+	if err := os.MkdirAll(filepath.Join(lab, "names"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lab, "names", "db_name"), []byte("shop\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestL4MySQLDatabaseNameFile loads a dump that does not name its database
+// into the one named by a restored file.
+func TestL4MySQLDatabaseNameFile(t *testing.T) {
+	docker := dockerAvailable(t)
+	defer docker.Close()
+	for _, s := range mysqlDrillServers {
+		t.Run(s.name, func(t *testing.T) {
+			variable := strings.ToUpper(s.name) + "_DATABASE_FILE"
+			h := newL4FixtureWith(t, func(lab string) { s.productionWithName(t, lab) }, s.namedByFile(variable), []string{"dumps", "names"})
+			run := h.runDrill(t, 4)
+			defer func() { _, _ = docker.RemoveDrillObjects(context.Background(), 0) }()
+			requireMySQLDrillPassed(t, docker, &run)
+			if transcript := bundleText(t, &run, "transcript.jsonl"); !strings.Contains(transcript, "--database=shop") {
+				t.Errorf("the transcript does not show the database the dump went to:\n%s", transcript)
+			}
+		})
+	}
+}
+
+// TestL4MySQLDatabaseNameMissing: the failure tells which name is missing and
+// how to give it, when its file is not restored and when nothing sets it.
+func TestL4MySQLDatabaseNameMissing(t *testing.T) {
+	docker := dockerAvailable(t)
+	defer docker.Close()
+	for _, s := range mysqlDrillServers {
+		plain := strings.ToUpper(s.name) + "_DATABASE"
+		for _, c := range []struct{ name, variable, kind, want string }{
+			{"file not restored", plain + "_FILE", FailStart, plain + "_FILE points to /run/names/db_name"},
+			{"no name", "", FailRestore, "ERROR 1046 (3D000)"},
+		} {
+			t.Run(s.name+"/"+c.name, func(t *testing.T) {
+				h := newL4FixtureWith(t, func(lab string) { s.productionWithName(t, lab) }, s.namedByFile(c.variable), []string{"dumps"})
+				run := h.runDrill(t, 4)
+				defer func() { _, _ = docker.RemoveDrillObjects(context.Background(), 0) }()
+				if run.Status != "failed" || run.FailureKind != c.kind ||
+					!strings.Contains(run.Summary, c.want) || !strings.Contains(run.Summary, "Set "+plain+" ") {
+					t.Fatalf("L4 = %s (%s): %s; want a %s with %q and how to set %s\n%s", run.Status, run.FailureKind, run.Summary,
+						c.kind, c.want, plain, bundleText(t, &run, "transcript.jsonl"))
+				}
+			})
+		}
+	}
+}

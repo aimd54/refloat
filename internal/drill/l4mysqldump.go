@@ -250,19 +250,65 @@ func mysqlImportArgs(db string) []string {
 	return args
 }
 
-// mysqlDatabase is the database the official image creates: MARIADB_DATABASE
-// before MYSQL_DATABASE, and only the latter on MySQL images. It is empty
-// when none is set or when the name was redacted.
-func (ct l4Container) mysqlDatabase() string {
+// mysqlDatabaseVars are the variables that name the database the official
+// image creates, the one that wins first. Each has a _FILE form.
+func (ct l4Container) mysqlDatabaseVars() []string {
 	base := imageBase(ct.Image)
-	mysqlOnly := !strings.Contains(base, "mariadb") &&
-		(strings.Contains(base, "mysql") || strings.Contains(base, "percona"))
-	db := ct.envValue("MYSQL_DATABASE")
-	if v := ct.envValue("MARIADB_DATABASE"); v != "" && !mysqlOnly {
-		db = v
+	if !strings.Contains(base, "mariadb") &&
+		(strings.Contains(base, "mysql") || strings.Contains(base, "percona")) {
+		return []string{"MYSQL_DATABASE"}
 	}
-	if db == l4Placeholder {
+	return []string{"MARIADB_DATABASE", "MYSQL_DATABASE"}
+}
+
+// mysqlDatabase is the database the official image creates. readFile returns
+// the content of a file in the container. The name is empty when none is set
+// or when it was redacted.
+func (ct l4Container) mysqlDatabase(readFile func(file string) (string, error)) (string, error) {
+	for _, name := range ct.mysqlDatabaseVars() {
+		db := ct.envValue(name)
+		if file := ct.envValue(name + "_FILE"); db == "" && file != "" {
+			content, err := readFile(file)
+			if err != nil {
+				return "", fmt.Errorf("read the database name (%s_FILE): %w", name, err)
+			}
+			// The entrypoint drops newlines at the end, and nothing else.
+			db = strings.TrimRight(content, "\n")
+		}
+		switch db {
+		case "":
+			continue
+		case l4Placeholder:
+			return "", nil
+		}
+		return db, nil
+	}
+	return "", nil
+}
+
+// missingDatabaseName explains, from the container's log, a start that failed
+// because the file holding the database name is not in the sandbox. It is
+// empty for any other failure.
+func (ct l4Container) missingDatabaseName(log string) string {
+	if ct.mysqlFlavor() == "" {
 		return ""
 	}
-	return db
+	for _, name := range ct.mysqlDatabaseVars() {
+		file := ct.envValue(name + "_FILE")
+		if file != "" && strings.Contains(log, ": "+file+": No such file or directory") {
+			return fmt.Sprintf("the database name is missing: %s_FILE points to %s, which was not restored. "+
+				"Set %s to the name instead, or back up the folder that holds the file and mount that folder", name, file, name)
+		}
+	}
+	return ""
+}
+
+// unnamedDatabaseHint completes the client's error for a dump that needs a
+// database when the container names none. It is empty for any other error.
+func (ct l4Container) unnamedDatabaseHint(clientError string) string {
+	if !strings.HasPrefix(clientError, "ERROR 1046 ") {
+		return ""
+	}
+	return fmt.Sprintf(": neither the dump nor %s names the database. Set %s to the name, or dump with --databases",
+		ct.Name, ct.mysqlDatabaseVars()[0])
 }

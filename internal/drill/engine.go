@@ -55,6 +55,13 @@ type Engine struct {
 	// with server errors before it fails.
 	serverErrorGrace time.Duration
 
+	// readyTimeout bounds the wait for one L4 container without a probe
+	// spec timeout; 0 = l4ReadyTimeout.
+	readyTimeout time.Duration
+
+	// settle is how long an L4 stack must stay up after its checks.
+	settle time.Duration
+
 	// sem enforces the design's concurrency budget: one drill at a time.
 	sem chan struct{}
 
@@ -70,6 +77,7 @@ func NewEngine(st *store.Store, g *graph.Service, box *secret.Box, bus Publisher
 		sem: make(chan struct{}, 1),
 
 		serverErrorGrace: time.Minute,
+		settle:           l4Settle,
 
 		entries: map[string]cron.EntryID{},
 		running: map[string]bool{},
@@ -278,9 +286,12 @@ func (e *Engine) executeCtx(parent context.Context, d store.Drill, trigger strin
 	if runErr != nil {
 		status = "failed"
 		failureKind = Classify(runErr)
-		summary = runErr.Error()
+		summary = evidence.scrub(runErr.Error())
 		evidence.Step("result", "drill failed", "", runErr)
 	} else {
+		if note, _ := rc.metrics["evidence_note"].(string); note != "" {
+			summary += "; " + note
+		}
 		evidence.Step("result", "drill passed", elapsed.Round(time.Millisecond).String(), nil)
 	}
 

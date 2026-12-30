@@ -133,6 +133,36 @@ role. PostgreSQL 11 and older do not log which program connected: there
 the transcript lists the refused roles and the drill does not fail on
 them. A login that the app first attempts after the checks is not seen.
 
+### What a pass rests on
+
+A passed L4 names the evidence behind it, in its summary (`L4 passed in
+45s; HTTP answer only: web (port 3000)`), in the Drill Center, in the
+runbook, in the output of `refloat rehearse` and in the metrics
+`evidence_level`, `evidence_note` and `evidence_checks`:
+
+| Level | What was checked |
+|---|---|
+| `probe` | The app's [probe spec](probes.md) |
+| `tables` | A stack of databases only: user tables were counted |
+| `healthcheck` | The container's own healthcheck. Some apps report healthy on empty data |
+| `http` | A port answers HTTP with a status below 500. A login page is enough |
+| `port` | A port accepts connections, and nothing more is known |
+| `process` | The process runs; it exposes no TCP port and has no healthcheck |
+
+The level is that of the weakest app container. Databases and containers
+checked only as a process are left out when the stack has an app. Write a
+probe spec to get past `healthcheck`, `http` and `port`.
+
+Without a healthcheck, the drill tries every exposed TCP port, published
+ones first, and prefers an HTTP answer. An SSH server says nothing about
+the app beside it: while only SSH answers and another port is closed, the
+app is still starting, and it fails with `start_failure` after 3 minutes.
+An open port that is not HTTP waits up to 20 seconds for the container's
+closed ports. After the checks, the whole stack must stay up for 5 more
+seconds. A container that exits before then fails the drill, and the
+result quotes its exit code and last log lines. A one-shot container, one
+that was not running when Refloat observed it, may exit with code 0.
+
 ### What L4 does not prove
 
 A passing L4 means the stack can be rebuilt from your backups and

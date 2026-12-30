@@ -6,6 +6,7 @@ package drill
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -337,17 +338,7 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 		return err
 	}
 
-	// Final sweep: nothing may have crashed behind the probes' back.
-	for _, ct := range plan.Containers {
-		state, _, err := docker.ContainerState(ctx, started[ct.Name])
-		if err != nil {
-			return failf(FailInternal, "inspect %s: %v", ct.Name, err)
-		}
-		if ct.WasRunning && state != "running" {
-			return failf(FailStart, "%s is %s after checks: the stack does not stay up", ct.Name, state)
-		}
-	}
-	return nil
+	return e.watchStack(ctx, docker, plan, started)
 }
 
 // cleanup runs a teardown step with its own deadline, detached from the
@@ -378,7 +369,7 @@ type l4Container struct {
 	User        string // observed override; empty = image default
 	HealthTest  []string
 	Mounts      []l4Mount
-	Ports       []int
+	Ports       []int // exposed TCP ports, ascending
 	Published   []int // the ports among them bound on the host
 	DependsOn   []string
 	WasRunning  bool
@@ -603,8 +594,9 @@ type l4ContainerAttrs struct {
 		RW          bool   `json:"rw"`
 	} `json:"mounts"`
 	Ports []struct {
-		ContainerPort int `json:"container_port"`
-		HostPort      int `json:"host_port"`
+		Proto         string `json:"proto"`
+		ContainerPort int    `json:"container_port"`
+		HostPort      int    `json:"host_port"`
 	} `json:"ports"`
 }
 
@@ -668,6 +660,9 @@ func buildL4Plan(base string, members []store.Entity, deps map[string][]string, 
 		}
 		portSet := map[int]bool{}
 		for _, p := range attrs.Ports {
+			if p.Proto != "" && p.Proto != "tcp" {
+				continue
+			}
 			if p.ContainerPort > 0 && !portSet[p.ContainerPort] {
 				portSet[p.ContainerPort] = true
 				ct.Ports = append(ct.Ports, p.ContainerPort)
@@ -1434,12 +1429,13 @@ func (e *Engine) ensureL4Images(ctx context.Context, docker *DockerRunner, plan 
 }
 
 // waitL4Ready blocks until one readiness signal fires: the matched
-// probe spec's ready check, the container's healthcheck, an open TCP
-// port, or (for portless helpers) simply staying up. A database server
+// probe spec's ready check, the container's healthcheck, its ports (see
+// portSurvey.ready), or (for portless helpers) simply staying up. A one-shot
+// container is ready once it has exited with code 0. A database server
 // must have finished its image's init phase as well, and a MariaDB or
 // MySQL server its init-file.
 func (e *Engine) waitL4Ready(ctx context.Context, docker *DockerRunner, utilID string, ct l4Container, ctID string, spec *probe.Spec) error {
-	timeout := 180 * time.Second
+	timeout := cmp.Or(e.readyTimeout, l4ReadyTimeout)
 	var ready *probe.ReadyCheck
 	if spec != nil && spec.Restore.Ready != nil && spec.MatchesContainer(ct.Image, ct.Name) {
 		ready = spec.Restore.Ready
@@ -1466,6 +1462,8 @@ func (e *Engine) waitL4Ready(ctx context.Context, docker *DockerRunner, utilID s
 	initPhase := false
 	deadline := time.Now().Add(timeout)
 	began := time.Now()
+	pendingPorts := ""
+	var answered time.Time // when a port other than SSH first answered
 
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
@@ -1478,7 +1476,10 @@ func (e *Engine) waitL4Ready(ctx context.Context, docker *DockerRunner, utilID s
 			return err
 		}
 		if state == "exited" || state == "dead" {
-			return fmt.Errorf("container %s (%s)", state, truncate(docker.LogsTail(ctx, ctID, "10"), 400))
+			if ct.completed(ctx, docker, ctID, state) {
+				return nil
+			}
+			return fmt.Errorf("container %s", describeStop(ctx, docker, ctID, state))
 		}
 		signalled := false
 		switch {
@@ -1490,8 +1491,17 @@ func (e *Engine) waitL4Ready(ctx context.Context, docker *DockerRunner, utilID s
 			signalled = tcpProbe(ctx, docker, utilID, ct.Name, ready.TCP.Port)
 		case health != "":
 			signalled = health == "healthy"
-		case len(ct.Ports) > 0:
+		case len(ct.Ports) > 0 && ct.isDatabase():
 			signalled = tcpProbe(ctx, docker, utilID, ct.Name, ct.probePort(ctx, docker, ctID))
+		case len(ct.Ports) > 0:
+			s := surveyPorts(ctx, docker, utilID, ct)
+			if answered.IsZero() && (s.HTTP != 0 || len(s.TCP) > 0) {
+				answered = time.Now()
+			}
+			signalled = s.ready(ct.Published, time.Since(answered))
+			if !signalled {
+				pendingPorts = s.pending()
+			}
 		default:
 			// No signal to probe: staying up for a few seconds is the bar.
 			signalled = state == "running" && time.Since(began) > 3*time.Second
@@ -1507,7 +1517,10 @@ func (e *Engine) waitL4Ready(ctx context.Context, docker *DockerRunner, utilID s
 	if initPhase {
 		return fmt.Errorf("not ready within %s: %s", timeout, pending)
 	}
-	return fmt.Errorf("not ready within %s", timeout)
+	if pendingPorts != "" {
+		pendingPorts = ": " + pendingPorts
+	}
+	return fmt.Errorf("not ready within %s%s (%s)", timeout, pendingPorts, lastLogLines(ctx, docker, ctID))
 }
 
 // lastingPostgresUp reports whether the container's final postgres server
@@ -1805,19 +1818,17 @@ func (e *Engine) runL4Checks(ctx context.Context, docker *DockerRunner, utilID s
 		}
 	}
 
-	if spec == nil {
-		rc.evidence.Step("checks", "no probe spec matches this service; generic checks only", "", nil)
+	if spec == nil || !specChecksStack(plan, spec, pg != nil) {
+		reason := "no probe spec matches this service"
+		if spec != nil {
+			reason = fmt.Sprintf("probe spec %s has no check that this stack can run", spec.Metadata.Name)
+		}
+		rc.evidence.Step("checks", reason+"; generic checks only", "", nil)
 		return e.genericL4Checks(ctx, docker, utilID, plan, started, pg, rc)
 	}
 
 	// The spec's endpoint checks target the container the spec matched.
-	target := plan.Containers[len(plan.Containers)-1]
-	for _, ct := range plan.Containers {
-		if spec.MatchesContainer(ct.Image, ct.Name) {
-			target = ct
-			break
-		}
-	}
+	target, _ := specTarget(plan, spec)
 
 	type checkResult struct {
 		Name string `json:"name"`
@@ -1884,6 +1895,7 @@ func (e *Engine) runL4Checks(ctx context.Context, docker *DockerRunner, utilID s
 			return failf(FailProbe, "probe spec %s: %d of %d endpoint checks failed against the resurrected stack", spec.Metadata.Name, failures, len(results))
 		}
 	}
+	recordEvidence(rc, []containerEvidence{{Container: target.Name, Kind: evidenceProbe, Detail: "spec " + spec.Metadata.Name}})
 	return nil
 }
 
@@ -1891,35 +1903,48 @@ func (e *Engine) runL4Checks(ctx context.Context, docker *DockerRunner, utilID s
 // matches (design doc, "Probe library"): every container must satisfy
 // its own best signal.
 func (e *Engine) genericL4Checks(ctx context.Context, docker *DockerRunner, utilID string, plan *l4Plan, started map[string]string, pg *l4Container, rc *runContext) error {
+	var checks []containerEvidence
 	for _, ct := range plan.Containers {
 		state, health, err := docker.ContainerState(ctx, started[ct.Name])
 		if err != nil {
 			return failf(FailInternal, "inspect %s: %v", ct.Name, err)
 		}
+		found := containerEvidence{Container: ct.Name, database: ct.isDatabase()}
 		switch {
+		case ct.completed(ctx, docker, started[ct.Name], state):
+			rc.evidence.Step("check:"+ct.Name, "process state", "finished with exit code 0", nil)
+			found.Kind, found.Detail = evidenceProcess, "finished with exit code 0"
+		case state != "running":
+			if stop := stoppedDuringCheck(ctx, docker, ct, started[ct.Name], rc); stop != nil {
+				return stop
+			}
 		case health != "":
 			if health != "healthy" {
 				rc.evidence.Step("check:"+ct.Name, "healthcheck", health, fmt.Errorf("check failed"))
 				return failf(FailProbe, "%s reports %s", ct.Name, health)
 			}
 			rc.evidence.Step("check:"+ct.Name, "healthcheck", "healthy", nil)
-		case len(ct.Ports) > 0:
+			found.Kind = evidenceHealthcheck
+		case len(ct.Ports) > 0 && ct.isDatabase():
 			port := ct.probePort(ctx, docker, started[ct.Name])
 			if !tcpProbe(ctx, docker, utilID, ct.Name, port) {
 				rc.evidence.Step("check:"+ct.Name, fmt.Sprintf("tcp connect %s:%d", ct.Name, port), "closed", fmt.Errorf("check failed"))
 				return failf(FailProbe, "%s does not answer on port %d", ct.Name, port)
 			}
 			rc.evidence.Step("check:"+ct.Name, fmt.Sprintf("tcp connect %s:%d", ct.Name, port), "open", nil)
-			if err := e.checkNoServerError(ctx, docker, utilID, ct, rc); err != nil {
+			found.Kind, found.Detail = evidencePort, fmt.Sprintf("port %d", port)
+		case len(ct.Ports) > 0:
+			if found, err = e.checkPorts(ctx, docker, utilID, ct, started[ct.Name], rc); err != nil {
 				return err
 			}
 		default:
-			if ct.WasRunning && state != "running" {
-				rc.evidence.Step("check:"+ct.Name, "process state", state, fmt.Errorf("check failed"))
-				return failf(FailProbe, "%s is %s", ct.Name, state)
-			}
 			rc.evidence.Step("check:"+ct.Name, "process state", state, nil)
+			found.Kind = evidenceProcess
 		}
+		if ct.relaxesMySQLAuth() || (pg != nil && ct.Name == pg.Name) {
+			found.Kind, found.Detail = evidenceTables, ""
+		}
+		checks = append(checks, found)
 	}
 	// With a database in the stack, restored tables are the minimum bar.
 	if pg != nil {
@@ -1933,7 +1958,11 @@ func (e *Engine) genericL4Checks(ctx context.Context, docker *DockerRunner, util
 			return failf(FailProbe, "database restored but no user tables exist")
 		}
 	}
-	return e.countMySQLServers(ctx, docker, plan, started, rc)
+	if err := e.countMySQLServers(ctx, docker, plan, started, rc); err != nil {
+		return err
+	}
+	recordEvidence(rc, checks)
+	return nil
 }
 
 // countMySQLServers fails when a MariaDB or MySQL server of the stack holds
@@ -1960,28 +1989,28 @@ func (e *Engine) countMySQLServers(ctx context.Context, docker *DockerRunner, pl
 // checkNoServerError fails when the app speaks HTTP and keeps answering
 // with server errors. Any other answer passes: a login page, a redirect
 // or a 404 on / says the app is up.
-func (e *Engine) checkNoServerError(ctx context.Context, docker *DockerRunner, utilID string, ct l4Container, rc *runContext) error {
-	if ct.isDatabase() {
-		return nil
-	}
+func (e *Engine) checkNoServerError(ctx context.Context, docker *DockerRunner, utilID string, ct l4Container, ctID string, port int, rc *runContext) error {
 	deadline := time.Now().Add(e.serverErrorGrace)
 	for {
-		status, _, err := httpProbe(ctx, docker, utilID, ct.Name, ct.Ports[0], "/")
-		if err != nil {
-			return nil // not HTTP
-		}
-		title := fmt.Sprintf("GET http://%s:%d/", ct.Name, ct.Ports[0])
-		if status < 500 {
+		status, _, err := httpProbe(ctx, docker, utilID, ct.Name, port, "/")
+		title := fmt.Sprintf("GET http://%s:%d/", ct.Name, port)
+		if err == nil && status < 500 {
 			rc.evidence.Step("check:"+ct.Name, title, fmt.Sprintf("HTTP %d", status), nil)
 			return nil
 		}
+		if stop := stoppedDuringCheck(ctx, docker, ct, ctID, rc); stop != nil {
+			return stop
+		}
 		if ctx.Err() != nil || time.Now().After(deadline) {
 			rc.evidence.Step("check:"+ct.Name, title, fmt.Sprintf("HTTP %d", status), fmt.Errorf("check failed"))
+			if err != nil {
+				return failf(FailProbe, "%s stopped answering HTTP on port %d", ct.Name, port)
+			}
 			hint := ""
 			if len(ct.Placeholder) > 0 {
 				hint = "; the drill ran it with placeholder secrets, which can cause this"
 			}
-			return failf(FailProbe, "%s answers HTTP %d on port %d%s", ct.Name, status, ct.Ports[0], hint)
+			return failf(FailProbe, "%s answers HTTP %d on port %d%s", ct.Name, status, port, hint)
 		}
 		time.Sleep(2 * time.Second)
 	}

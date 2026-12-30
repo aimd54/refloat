@@ -87,7 +87,7 @@ func (r Result) text() string {
 		verdict += " (" + r.FailureClass + ")"
 	}
 	fmt.Fprintf(&b, "Rehearsal of compose project %s: %s\n", r.Project, verdict)
-	if r.Verdict != "passed" && r.Summary != "" {
+	if r.Summary != "" {
 		fmt.Fprintf(&b, "  %s\n", r.Summary)
 	}
 

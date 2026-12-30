@@ -86,6 +86,7 @@ func TestFillFromRunReadsTheClosureReport(t *testing.T) {
 func TestResultTextPassed(t *testing.T) {
 	res := newResult("lab")
 	res.Verdict, res.DrillMS, res.TotalMS = "passed", 83_000, 95_400
+	res.Summary = "L4 passed in 1m23s; open port only: web (port 1883)"
 	res.Metrics = json.RawMessage(`{"restore_ms":3200,"boot_ms":41000,"containers_started":2}`)
 	res.Mounts = []MountCoverage{
 		{Container: "db", Dest: "/var/lib/postgresql/data", Source: "/var/lib/docker/volumes/pg/_data"},
@@ -94,7 +95,7 @@ func TestResultTextPassed(t *testing.T) {
 	res.closureText = "Recovery closure report for lab\n"
 	got := res.text()
 	for _, want := range []string{
-		"Rehearsal of compose project lab: PASSED\n",
+		"Rehearsal of compose project lab: PASSED\n  L4 passed in 1m23s; open port only: web (port 1883)\n",
 		"  drill          1m23s\n",
 		"  volume restore 3.2s\n",
 		"  stack boot     41s\n",

@@ -1,0 +1,1 @@
+import{H as e,I as i,P as n,et as r}from"./index-DyZ7uaJu.js";import{t}from"./state-D1qYRPb2.js";import{t as a}from"./StateTag-6_b31B_p.js";var o=e({__name:`ChangeTypeBadge`,props:{type:{},count:{}},setup(e){let o=e,s=n(()=>t(o.type));return(n,t)=>(r(),i(a,{state:s.value,label:e.count===void 0?e.type:`${e.count} ${e.type}`,tint:``},null,8,[`state`,`label`]))}});export{o as t};

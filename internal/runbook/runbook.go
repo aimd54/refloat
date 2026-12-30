@@ -124,6 +124,7 @@ type ServiceChapter struct {
 
 	Stamps          []Stamp
 	FullRestoreEst  string
+	L4Evidence      string // what the last passed L4 drill checked
 	ComposeYAML     string
 	EnvTemplate     string
 	RestoreDataStep string
@@ -663,6 +664,14 @@ func (gen *Generator) serviceChapter(svc store.Service, rpo mapping.RPO, repoURI
 		}
 		ch.Stamps = append(ch.Stamps, stamp)
 
+		if level == 4 && len(run.Metrics) > 0 {
+			var metrics struct {
+				EvidenceNote string `json:"evidence_note"`
+			}
+			if err := json.Unmarshal(run.Metrics, &metrics); err == nil {
+				ch.L4Evidence = metrics.EvidenceNote
+			}
+		}
 		if level == 2 && len(run.Metrics) > 0 {
 			var metrics struct {
 				FullRestoreEstimateS int64 `json:"full_restore_estimate_s"`

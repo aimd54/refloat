@@ -270,6 +270,16 @@ func (r *DockerRunner) ContainerState(ctx context.Context, id string) (state, he
 	return state, health, nil
 }
 
+// ExitCode returns the exit code of a stopped drill container, or -1 when
+// it cannot be read.
+func (r *DockerRunner) ExitCode(ctx context.Context, id string) int {
+	insp, err := r.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil || insp.Container.State == nil {
+		return -1
+	}
+	return insp.Container.State.ExitCode
+}
+
 // CopyTarTo streams a tar archive into a drill container's filesystem,
 // preserving uid/gid from the archive headers (the daemon extracts, so
 // no tar binary is needed inside). Restores write into freshly created

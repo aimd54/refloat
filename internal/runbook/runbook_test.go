@@ -434,3 +434,44 @@ func TestRecentChangesSinceLastExport(t *testing.T) {
 		t.Error("rendered changes section missing the changed entity")
 	}
 }
+
+// TestGenerateShowsL4Evidence: the stamp of a full drill says what the
+// drill checked.
+func TestGenerateShowsL4Evidence(t *testing.T) {
+	now := time.Now()
+	gen, st, _ := fixture(t, now)
+	app, _, err := st.EnsureServiceAuto("app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := st.CreateDrill(app.ID, 4, "0 5 1 * *", nil, "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := st.CreateDrillRun(d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	note := "open port only: web (port 1883)"
+	if err := st.FinishDrillRun(run.ID, "passed", "", nil, []byte(`{"evidence_note":"`+note+`"}`), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := gen.Generate(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md, err := gen.Render(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "What the L4 drill checked: **" + note + "**"; !strings.Contains(string(md), want) {
+		t.Errorf("runbook is missing %q", want)
+	}
+	html, err := gen.RenderHTML(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "What the L4 drill checked: <b>" + note + "</b>"; !strings.Contains(string(html), want) {
+		t.Errorf("HTML runbook is missing %q", want)
+	}
+}

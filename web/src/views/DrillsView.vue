@@ -6,7 +6,7 @@
 import { computed, ref } from "vue";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { ArrowLeftRight, FileText, Pause, Play, Trash2 } from "lucide-vue-next";
-import { api, fmtWhen, fmtDuration, levelNames } from "../api";
+import { api, evidenceNote, fmtWhen, fmtDuration, levelNames } from "../api";
 import StatusPill from "../components/StatusPill.vue";
 import SectionCard from "../components/SectionCard.vue";
 import TranscriptModal from "../components/TranscriptModal.vue";
@@ -192,7 +192,10 @@ const transcriptRun = ref<string | null>(null);
             <tr v-for="r in runs" :key="r.id">
               <td class="font-semibold">{{ drillLabel.get(r.drill_id) ?? r.drill_id.slice(0, 8) }}</td>
               <td class="whitespace-nowrap">{{ fmtWhen(r.started_at) }}</td>
-              <td><StatusPill :status="r.status" /></td>
+              <td>
+                <StatusPill :status="r.status" />
+                <span v-if="evidenceNote(r)" class="block text-muted text-xs mt-0.5">{{ evidenceNote(r) }}</span>
+              </td>
               <td><code>{{ r.failure_kind || "none" }}</code></td>
               <td>{{ r.rto_ms ? fmtDuration(r.rto_ms / 1000) : "none" }}</td>
               <td class="whitespace-nowrap">

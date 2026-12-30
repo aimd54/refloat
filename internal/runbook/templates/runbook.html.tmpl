@@ -164,6 +164,7 @@ SPDX-License-Identifier: AGPL-3.0-only
         <thead><tr><th>Drill</th><th>Last passed</th><th>Measured time</th><th>Run</th></tr></thead>
         <tbody>{{range .Stamps}}<tr><td>L{{.Level}}: {{.LevelName}}</td><td>{{.When}}</td><td>{{if .RTO}}{{.RTO}}{{else}}none{{end}}</td><td><code>{{.RunID}}</code></td></tr>{{end}}</tbody>
       </table>
+      {{if .L4Evidence}}<p>What the L4 drill checked: <b>{{.L4Evidence}}</b></p>{{end}}
       {{if .FullRestoreEst}}<p>Estimated full data restore (extrapolated from the L2 sample): <b>{{.FullRestoreEst}}</b></p>{{end}}
       {{else}}
       <p class="never"><span class="warn">⚠️ Never verified.</span> No restore drill has passed for this service: the steps below are reconstructed from observation but have not been proven.</p>

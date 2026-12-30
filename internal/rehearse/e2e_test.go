@@ -175,6 +175,9 @@ func TestRehearseEndToEnd(t *testing.T) {
 	if res.Verdict != "passed" || res.Metrics["containers_started"] != float64(2) {
 		t.Errorf("verdict %s, containers_started %v", res.Verdict, res.Metrics["containers_started"])
 	}
+	if note := res.Metrics["evidence_note"]; note != "HTTP answer only: web (port 80)" {
+		t.Errorf("evidence_note = %v; want the HTTP answer of web", note)
+	}
 	covered := map[string]bool{}
 	for _, m := range res.Mounts {
 		covered[m.Container+" "+m.Dest] = m.Covered

@@ -849,6 +849,7 @@ func newL4RepoHarness(t *testing.T, dir, lab, kind, repoPath string, nodes func(
 	}
 
 	engine := NewEngine(st, g, box, nopBus{}, dir, slog.New(slog.DiscardHandler))
+	engine.settle = time.Second
 	return &harness{st: st, g: g, box: box, engine: engine, svcID: svc.ID, repoID: repo.ID, dir: dir}
 }
 
@@ -951,6 +952,9 @@ func TestL4FullResurrectionPasses(t *testing.T) {
 	}
 	if metrics["dump_format"] != "sql" {
 		t.Errorf("dump_format = %v", metrics["dump_format"])
+	}
+	if metrics["evidence_level"] != evidenceProbe || !strings.Contains(run.Summary, "app probe: web (spec l4-fixture)") {
+		t.Errorf("evidence = %v, summary %q; want the app's probe spec", metrics["evidence_level"], run.Summary)
 	}
 	if metrics["spec"] != "l4-fixture" {
 		t.Errorf("spec = %v", metrics["spec"])

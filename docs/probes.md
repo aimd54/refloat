@@ -1,9 +1,10 @@
 # Probe specs: teaching Refloat your apps
 
 A probe spec tells Refloat what a specific application looks like and
-how to prove a restore of it actually worked. Without one, services
-get the generic fallback (container HEALTHCHECK, else a TCP check on
-the lowest exposed port): functional, but weaker evidence.
+how to prove a restore of it actually worked. Without one, L4 falls back
+to generic checks of each container: its healthcheck, else its exposed
+ports. They are weaker evidence, and the result of the drill says so
+([What a pass rests on](drills.md#what-a-pass-rests-on)).
 
 Specs ship embedded (`probes/` in the repo) and can be overridden or
 extended by dropping YAML files into `<data>/probes/`: a file with the

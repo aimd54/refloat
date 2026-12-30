@@ -144,6 +144,10 @@ Writable data:
 {{- range .Stamps}}
 | L{{.Level}}: {{.LevelName}} | {{.When}} | {{if .RTO}}{{.RTO}}{{else}}none{{end}} | `{{.RunID}}` |
 {{- end}}
+{{- if .L4Evidence}}
+
+What the L4 drill checked: **{{.L4Evidence}}**
+{{- end}}
 {{- if .FullRestoreEst}}
 
 Estimated full data restore (extrapolated from the L2 sample): **{{.FullRestoreEst}}**

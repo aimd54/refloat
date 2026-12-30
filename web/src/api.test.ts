@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, expect, it } from "vitest";
-import { closureSeverityClass, fmtDuration, fmtWhen, levelNames, parseError } from "./api";
+import { closureSeverityClass, evidenceNote, fmtDuration, fmtWhen, levelNames, parseError } from "./api";
 
 describe("fmtDuration", () => {
   it("picks sensible units", () => {
@@ -39,6 +39,19 @@ describe("parseError", () => {
   it("falls back to the body, then the status text", () => {
     expect(parseError("boom", "Bad Gateway")).toEqual({ code: "error", message: "boom" });
     expect(parseError("", "Bad Gateway")).toEqual({ code: "error", message: "Bad Gateway" });
+  });
+});
+
+describe("evidenceNote", () => {
+  const run = { id: "r", drill_id: "d", started_at: "", status: "passed" };
+  it("shows what a passed run rests on", () => {
+    expect(evidenceNote({ ...run, metrics: { evidence_note: "open port only: web (port 1883)" } })).toBe(
+      "open port only: web (port 1883)",
+    );
+  });
+  it("is empty for failed runs and runs without a note", () => {
+    expect(evidenceNote({ ...run, status: "failed", metrics: { evidence_note: "x" } })).toBe("");
+    expect(evidenceNote(run)).toBe("");
   });
 });
 

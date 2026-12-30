@@ -131,28 +131,29 @@ refloat rehearse --project immich --drill-host tcp://newbox.internal:2376
 
 ### The report
 
-The report below comes from the end-to-end test in CI, which rehearses
-a two-container lab on a GitHub-hosted runner: nginx serving a backed-up
-directory, and postgres rebuilt from a backed-up dump while its data
-directory was never backed up.
+The report below comes from the end-to-end test, which rehearses a
+two-container lab: nginx serving a backed-up directory, and postgres
+rebuilt from a backed-up dump while its data directory was never backed
+up.
 
 ```text
 Rehearsal of compose project rf-e2e: PASSED
+  L4 passed in 28s; HTTP answer only: web (port 80)
 
 Timings
-  drill          7.8s
-  volume restore 978ms
-  dump restore   495ms
-  stack boot     3.3s
-  total          9.9s
+  drill          28s
+  volume restore 2.4s
+  dump restore   554ms
+  stack boot     14s
+  total          29s
 
 Mounts (2 of 3 backed up)
-  backed up  db /dumps <- /tmp/TestRehearseEndToEnd625419110/001/lab/dumps
-  NO BACKUP  db /var/lib/postgresql/data (/var/lib/docker/volumes/76474715f37c155b11810cb79eabe5cd13e792c112658670ff50dd06cb600ccb/_data)
-  backed up  web /usr/share/nginx/html <- /tmp/TestRehearseEndToEnd625419110/001/lab/html
+  backed up  db /dumps <- /tmp/TestRehearseEndToEnd721797798/001/lab/dumps
+  NO BACKUP  db /var/lib/postgresql/data (/var/lib/docker/volumes/98a671d6fa3421b92ee6eac773c9bdfff81ecdf9d2972e32fb86467fa4ec3d74/_data)
+  backed up  web /usr/share/nginx/html <- /tmp/TestRehearseEndToEnd721797798/001/lab/html
 
 Recovery closure report for rf-e2e
-Recovery point: 2026-12-06 17:46 UTC, the oldest backup this restore used.
+Recovery point: 2026-12-30 19:32 UTC, the oldest backup this restore used.
 The backups it combines span less than a minute.
 0 blockers, 1 gap, 2 notes.
 
@@ -163,10 +164,10 @@ Gaps: close these before you rely on this restore.
 Notes: worth knowing, no backup change needed.
   - The drill opened db to the placeholder password it gave your apps, because no backup holds the real ones. Whether your apps' saved database passwords still match was not tested.
     Fix: Keep the database passwords in your password manager and set them exactly as before on the new box.
-  - db keeps its database in /var/lib/postgresql/data (host path /var/lib/docker/volumes/76474715f37c155b11810cb79eabe5cd13e792c112658670ff50dd06cb600ccb/_data), which is in no backup; the drill rebuilt it from the database dump instead.
+  - db keeps its database in /var/lib/postgresql/data (host path /var/lib/docker/volumes/98a671d6fa3421b92ee6eac773c9bdfff81ecdf9d2972e32fb86467fa4ec3d74/_data), which is in no backup; the drill rebuilt it from the database dump instead.
     Fix: Nothing to do while the dump job keeps running: restoring from a dump is the reliable way.
 
-Evidence bundle: /tmp/TestRehearseEndToEnd625419110/004/refloat-rehearse-798688745/evidence/be1893bef722202cbe77a8a01aee02d0.tar.zst
+Evidence bundle: /tmp/TestRehearseEndToEnd721797798/004/refloat-rehearse-3282166965/evidence/cea6fc69a8e14c3de03a25237f939137.tar.zst
 ```
 
 Every finding kind is explained in
@@ -214,8 +215,11 @@ Things to know:
   budgets are 45 minutes and 20 GiB. Raise them with
   `--max-wall-clock 3h --max-scratch-gb 500`.
 - **App checks.** Built-in probe specs cover Immich, Paperless-ngx and
-  Vaultwarden; other apps get generic checks. `--probes DIR` also loads
-  your own specs (`*.yaml`, the format of `probes/` in this repository).
+  Vaultwarden; other apps get generic checks, and the line under the
+  verdict says
+  [what the pass rests on](drills.md#what-a-pass-rests-on).
+  `--probes DIR` also loads your own specs (`*.yaml`, the format of
+  `probes/` in this repository).
 - **Ctrl-C** aborts the drill and removes its sandbox; a second Ctrl-C
   kills the process. `--keep` keeps the temp workspace (store and
   evidence bundle, credentials removed) and prints the bundle's path.

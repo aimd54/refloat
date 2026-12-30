@@ -166,21 +166,6 @@ func TestEvalExpect(t *testing.T) {
 	}
 }
 
-func TestBuildFallback(t *testing.T) {
-	withHC := BuildFallback([]byte(`{"has_healthcheck": true, "ports": [{"container_port": 8080}]}`))
-	if !withHC.UseHealthcheck {
-		t.Error("healthcheck container should use its own healthcheck")
-	}
-	noHC := BuildFallback([]byte(`{"has_healthcheck": false, "ports": [{"container_port": 9000}, {"container_port": 80}]}`))
-	if noHC.UseHealthcheck || noHC.Port != 80 {
-		t.Errorf("fallback = %+v; want lowest port 80", noHC)
-	}
-	bare := BuildFallback([]byte(`{}`))
-	if bare.UseHealthcheck || bare.Port != 0 {
-		t.Errorf("bare fallback = %+v; want empty", bare)
-	}
-}
-
 func TestSpecYAMLRoundTrip(t *testing.T) {
 	lib, err := LoadLibrary("")
 	if err != nil {

@@ -1,0 +1,45 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Immich: self-hosted photo and video management.
+# https://immich.app
+apiVersion: probes.refloat.io/v1alpha1
+kind: AppProbe
+metadata:
+  name: immich
+match:
+  images:
+    - "ghcr.io/immich-app/immich-server*"
+  compose_service_hints:
+    - immich-server
+    - immich_server
+    - immich
+requires: [postgres, redis]
+volumes:
+  - role: media-library
+    mount_hints:
+      - /usr/src/app/upload
+      - /data
+restore:
+  order: [postgres, redis, immich-server]
+  ready:
+    http:
+      path: /api/server/ping
+      expect_status: 200
+      timeout: 120s
+checks:
+  - name: assets-present
+    sql:
+      engine: postgres
+      query: "SELECT count(*) FROM asset"
+      expect: "> 0"
+  - name: users-present
+    sql:
+      engine: postgres
+      query: 'SELECT count(*) FROM "user"'
+      expect: "> 0"
+  - name: api-alive
+    http:
+      path: /api/server/ping
+      expect_status: 200
+success: all

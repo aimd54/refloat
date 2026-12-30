@@ -1,0 +1,388 @@
+// Copyright The Refloat Authors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package drill
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/aimd54/refloat/internal/backup"
+	"github.com/aimd54/refloat/internal/collect/resticcol"
+	"github.com/aimd54/refloat/internal/composegen"
+	"github.com/aimd54/refloat/internal/graph"
+	"github.com/aimd54/refloat/internal/mapping"
+	"github.com/aimd54/refloat/internal/store"
+)
+
+// runContext carries everything a level implementation needs for one run.
+type runContext struct {
+	drill     store.Drill
+	service   store.Service
+	budgets   Budgets
+	evidence  *Recorder
+	metrics   map[string]any
+	workspace string // scratch dir, removed after the run
+}
+
+// --- L0: config resurrection -------------------------------------------
+
+// runL0 proves the runtime definition can be reconstructed from
+// observations alone. If a compose CLI is available the artifact is
+// validated with `docker compose config`; otherwise the structural
+// generation itself is the (weaker, recorded) proof.
+func (e *Engine) runL0(ctx context.Context, rc *runContext) error {
+	res, err := composegen.Generate(e.st, rc.service.ID)
+	if err != nil {
+		return failf(FailInternal, "compose generation: %v", err)
+	}
+	rc.evidence.Step("generate", "reconstruct compose definition from observed state", strings.Join(res.Notes, "\n"), nil)
+	if err := rc.evidence.Artifact("compose.yaml", res.ComposeYAML); err != nil {
+		return failf(FailInternal, "store artifact: %v", err)
+	}
+	if len(res.EnvTemplate) > 0 {
+		if err := rc.evidence.Artifact("env.template", res.EnvTemplate); err != nil {
+			return failf(FailInternal, "store artifact: %v", err)
+		}
+	}
+	rc.metrics["notes"] = res.Notes
+
+	composePath := filepath.Join(rc.workspace, "compose.yaml")
+	if err := os.WriteFile(composePath, res.ComposeYAML, 0o600); err != nil {
+		return failf(FailInternal, "write workspace: %v", err)
+	}
+
+	if _, err := exec.LookPath("docker"); err == nil {
+		cmd := exec.CommandContext(ctx, "docker", "compose", "-f", composePath, "config", "--quiet")
+		out, err := cmd.CombinedOutput()
+		rc.evidence.Step("validate", "docker compose config --quiet", string(out), err)
+		if err != nil {
+			return failf(FailInternal, "compose validation failed: %v: %s", err, truncate(string(out), 300))
+		}
+		rc.metrics["validation"] = "docker compose config"
+	} else {
+		rc.evidence.Step("validate", "docker CLI unavailable; structural validation only", "", nil)
+		rc.metrics["validation"] = "structural"
+	}
+	return nil
+}
+
+// --- L1: repository integrity ------------------------------------------
+
+func (e *Engine) runL1(ctx context.Context, rc *runContext) error {
+	repos, err := e.mappedRepos(rc.service.ID)
+	if err != nil {
+		return failf(FailInternal, "resolve mapped repos: %v", err)
+	}
+	if len(repos) == 0 {
+		return failf(FailSnapshotMissing, "service %s has no confirmed backup mapping", rc.service.Name)
+	}
+	for _, row := range repos {
+		runner, err := e.toolFor(row)
+		if err != nil {
+			return failf(FailInternal, "%v", err)
+		}
+		repo, err := e.openRepo(row, rc.evidence)
+		if err != nil {
+			return failf(FailRepoUnreachable, "credentials for %s: %v", row.ID, err)
+		}
+		out, err := runner.Check(ctx, *repo)
+		rc.evidence.Step("check", kindName(row)+" check on repo "+row.ID, out, err)
+		if err != nil {
+			if ctx.Err() != nil {
+				return failf(FailBudget, "budget exceeded during check")
+			}
+			if unreachable(out) {
+				return failf(FailRepoUnreachable, "repo %s unreachable: %v", row.ID, err)
+			}
+			return failf(FailIntegrity, "repo %s failed integrity check: %v", row.ID, err)
+		}
+	}
+	rc.metrics["repos_checked"] = len(repos)
+	return nil
+}
+
+// --- L2: verified sample restore ---------------------------------------
+
+func (e *Engine) runL2(ctx context.Context, rc *runContext) error {
+	subjects, err := e.confirmedSubjects(rc.service.ID)
+	if err != nil {
+		return failf(FailInternal, "resolve mappings: %v", err)
+	}
+	if len(subjects) == 0 {
+		return failf(FailSnapshotMissing, "service %s has no confirmed backup mapping", rc.service.Name)
+	}
+	var totalBytes, totalMS int64
+	restoredFiles := 0
+	for _, subj := range subjects {
+		row, err := e.st.BackupRepoByID(subj.RepoID)
+		if err != nil || row == nil {
+			return failf(FailInternal, "repo %s not found", subj.RepoID)
+		}
+		runner, err := e.toolFor(*row)
+		if err != nil {
+			return failf(FailInternal, "%v", err)
+		}
+		repo, err := e.openRepo(*row, rc.evidence)
+		if err != nil {
+			return failf(FailRepoUnreachable, "credentials: %v", err)
+		}
+
+		snapID, snapBytes, _, err := e.newestCoveringSnapshot(subj)
+		if err != nil {
+			return failf(FailSnapshotMissing, "no snapshot covers %s: %v", subj.Path, err)
+		}
+
+		entries, err := runner.Ls(ctx, *repo, snapID, 5000)
+		rc.evidence.Step("ls", fmt.Sprintf("list snapshot %s (max 5000 entries)", snapID), fmt.Sprintf("%d files seen", len(entries)), err)
+		if err != nil {
+			return failf(FailRepoUnreachable, "%s ls: %v", kindName(*row), err)
+		}
+		if len(entries) == 0 {
+			return failf(FailSnapshotMissing, "snapshot %s lists no files under %s", snapID, subj.Path)
+		}
+
+		sample := pickSample(entries, rc.budgets.SampleFiles)
+		var includes []string
+		var sampleBytes int64
+		for _, s := range sample {
+			includes = append(includes, s.Path)
+			sampleBytes += s.Size
+		}
+		if quota := rc.budgets.MaxScratchMB * 1024 * 1024; sampleBytes > quota {
+			return failf(FailBudget, "sample (%d bytes) exceeds scratch quota (%d bytes)", sampleBytes, quota)
+		}
+
+		target := filepath.Join(rc.workspace, "restore-"+shortSnap(snapID))
+		start := time.Now()
+		summary, err := runner.Restore(ctx, *repo, snapID, includes, target)
+		elapsed := time.Since(start)
+		detail := fmt.Sprintf("restore %d sampled files from %s", len(includes), snapID)
+		if summary != nil {
+			rc.evidence.Step("restore", detail,
+				fmt.Sprintf("restored %d files, %d bytes, in %s (checked against the repository)",
+					summary.FilesRestored, summary.BytesRestored, elapsed.Round(time.Millisecond)), err)
+		} else {
+			rc.evidence.Step("restore", detail, "", err)
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return failf(FailBudget, "budget exceeded during restore")
+			}
+			return failf(FailRestore, "sample restore failed: %v", err)
+		}
+
+		totalBytes += summary.BytesRestored
+		totalMS += elapsed.Milliseconds()
+		restoredFiles += int(summary.FilesRestored)
+
+		if snapBytes > 0 && summary.BytesRestored > 0 && elapsed > 0 {
+			throughput := float64(summary.BytesRestored) / elapsed.Seconds()
+			estimate := time.Duration(float64(snapBytes)/throughput) * time.Second
+			rc.metrics["throughput_bytes_per_s"] = int64(throughput)
+			rc.metrics["full_restore_estimate_s"] = int64(estimate.Seconds())
+			rc.evidence.Step("extrapolate",
+				fmt.Sprintf("snapshot holds ~%d bytes", snapBytes),
+				fmt.Sprintf("measured %s/s → full restore ≈ %s", humanBytes(int64(throughput)), estimate.Round(time.Second)), nil)
+		}
+	}
+	rc.metrics["files_restored"] = restoredFiles
+	rc.metrics["bytes_restored"] = totalBytes
+	rc.metrics["restore_ms"] = totalMS
+	return nil
+}
+
+// pickSample selects the newest files plus a random spread: recency
+// catches "backups silently stopped including new data", randomness
+// catches bit-rot in the long tail.
+func pickSample(entries []backup.LsEntry, n int) []backup.LsEntry {
+	if len(entries) <= n {
+		return entries
+	}
+	sorted := make([]backup.LsEntry, len(entries))
+	copy(sorted, entries)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].MTime.After(sorted[j].MTime) })
+
+	newest := n / 2
+	if newest == 0 {
+		newest = 1
+	}
+	sample := sorted[:newest]
+	rest := sorted[newest:]
+	rand.Shuffle(len(rest), func(i, j int) { rest[i], rest[j] = rest[j], rest[i] })
+	sample = append(sample, rest[:min(n-newest, len(rest))]...)
+	return sample
+}
+
+// --- shared helpers -----------------------------------------------------
+
+func (e *Engine) confirmedSubjects(serviceID string) ([]mapping.Subject, error) {
+	rows, err := e.st.ListMappings(store.MappingFilter{ServiceID: serviceID, Statuses: []string{"confirmed"}})
+	if err != nil {
+		return nil, err
+	}
+	var out []mapping.Subject
+	for _, m := range rows {
+		if subj, err := mapping.ParseSubject(m.Subject); err == nil {
+			out = append(out, subj)
+		}
+	}
+	return out, nil
+}
+
+func (e *Engine) mappedRepos(serviceID string) ([]store.BackupRepo, error) {
+	subjects, err := e.confirmedSubjects(serviceID)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []store.BackupRepo
+	for _, subj := range subjects {
+		if seen[subj.RepoID] {
+			continue
+		}
+		seen[subj.RepoID] = true
+		row, err := e.st.BackupRepoByID(subj.RepoID)
+		if err != nil {
+			return nil, err
+		}
+		if row != nil {
+			out = append(out, *row)
+		}
+	}
+	return out, nil
+}
+
+// openRepo decrypts credentials and registers them with the evidence
+// recorder so they can never appear in a transcript.
+func (e *Engine) openRepo(row store.BackupRepo, ev *Recorder) (*backup.Repo, error) {
+	repo := &backup.Repo{URI: row.URI, Env: map[string]string{}}
+	ct, found, err := e.st.Secret(row.PasswordSecret)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		pw, err := e.box.Decrypt(ct)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt password: %w", err)
+		}
+		repo.Password = string(pw)
+		ev.AddSecret(repo.Password)
+	}
+	for _, name := range row.EnvKeys {
+		ct, found, err := e.st.Secret(row.SecretKeyPrefix() + "env." + name)
+		if err != nil || !found {
+			continue
+		}
+		val, err := e.box.Decrypt(ct)
+		if err != nil {
+			continue
+		}
+		repo.Env[name] = string(val)
+		ev.AddSecret(string(val))
+	}
+	return repo, nil
+}
+
+// newestCoveringSnapshot finds the newest snapshot whose paths cover the
+// subject path, returning its full id, approximate size, and time.
+func (e *Engine) newestCoveringSnapshot(subj mapping.Subject) (string, int64, time.Time, error) {
+	row, err := e.st.BackupRepoByID(subj.RepoID)
+	if err != nil || row == nil {
+		return "", 0, time.Time{}, fmt.Errorf("repo not found")
+	}
+	snaps, err := e.g.Nodes(store.EntityFilter{Kinds: []string{graph.KindBackupSnapshot}})
+	if err != nil {
+		return "", 0, time.Time{}, err
+	}
+	prefix := resticcol.NaturalKey(*row) + "@"
+	var bestID string
+	var bestTime time.Time
+	var bestBytes int64
+	for _, snap := range snaps {
+		id, ok := strings.CutPrefix(snap.NaturalKey, prefix)
+		if !ok {
+			continue
+		}
+		var attrs struct {
+			Time           string   `json:"time"`
+			Paths          []string `json:"paths"`
+			BytesProcessed int64    `json:"bytes_processed"`
+		}
+		if err := json.Unmarshal(snap.Attrs, &attrs); err != nil {
+			continue
+		}
+		covers := false
+		for _, p := range attrs.Paths {
+			if p == subj.Path || strings.HasPrefix(subj.Path, p+"/") || strings.HasPrefix(p, subj.Path+"/") {
+				covers = true
+				break
+			}
+		}
+		if !covers {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339, attrs.Time)
+		if err != nil {
+			continue
+		}
+		if t.After(bestTime) {
+			bestTime, bestID, bestBytes = t, id, attrs.BytesProcessed
+		}
+	}
+	if bestID == "" {
+		return "", 0, time.Time{}, fmt.Errorf("no covering snapshot")
+	}
+	return bestID, bestBytes, bestTime, nil
+}
+
+// kindName names a repository's tool in transcripts.
+func kindName(row store.BackupRepo) string {
+	if row.Kind == "" {
+		return backup.KindRestic
+	}
+	return row.Kind
+}
+
+// unreachable reads a tool's check output for signs that the repository
+// could not be opened at all, as opposed to found damaged.
+func unreachable(out string) bool {
+	lower := strings.ToLower(out)
+	for _, sign := range []string{"wrong password", "invalid repository password", "passphrase supplied", "incorrect",
+		"unable to open", "does not exist", "connection", "repository not found", "no such file"} {
+		if strings.Contains(lower, sign) {
+			return true
+		}
+	}
+	return false
+}
+
+func humanBytes(n int64) string {
+	switch {
+	case n > 1<<30:
+		return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
+	case n > 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	case n > 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
+}
+
+// shortSnap returns the first 8 characters of a snapshot ID, or the whole
+// ID when it is shorter (a borg ID is the archive name).
+func shortSnap(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}

@@ -1,0 +1,48 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Probe spec request or submission
+description: Ask for, or contribute, an application probe spec
+labels: [probe-spec]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Probe specs are licensed under Apache-2.0, unlike the rest of
+        Refloat, so anyone can reuse them. By submitting a spec here you
+        agree to its inclusion under that licence. A pull request needs a
+        DCO sign-off.
+  - type: input
+    id: app
+    attributes:
+      label: Application
+      placeholder: e.g. nextcloud, jellyfin, gitea
+    validations:
+      required: true
+  - type: input
+    id: image
+    attributes:
+      label: Image reference
+      placeholder: e.g. ghcr.io/example/app (version you verified against)
+    validations:
+      required: true
+  - type: dropdown
+    id: datastore
+    attributes:
+      label: Primary data store
+      options: [PostgreSQL, SQLite, MariaDB/MySQL, files only, other]
+    validations:
+      required: true
+  - type: textarea
+    id: spec
+    attributes:
+      label: Draft spec (if submitting)
+      description: See docs/probes.md for the format. Leave empty for a request.
+      render: yaml
+  - type: textarea
+    id: checks
+    attributes:
+      label: What proves a restore worked?
+      description: >
+        The tables/endpoints that show data survived, e.g. "photos
+        table non-empty, newest row within backup window".

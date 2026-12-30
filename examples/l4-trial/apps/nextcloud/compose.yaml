@@ -1,0 +1,65 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Nextcloud (apache) with PostgreSQL, from the official image's example.
+# Source: https://github.com/nextcloud/docker/tree/master/.examples/docker-compose/insecure/postgres/apache
+# Image documentation: https://github.com/nextcloud/docker#readme
+#
+# Portions copyright the nextcloud/docker contributors, licensed under
+# AGPL-3.0 (https://github.com/nextcloud/docker/blob/master/LICENSE.md).
+# Modified by the Refloat Authors, 2026-12-29.
+#
+# Trial changes, all else as published:
+# - images pinned (postgres 18.6-alpine, redis 8.10.2-alpine,
+#   nextcloud 35.0.1-apache) instead of alpine and apache;
+# - the POSTGRES_* settings of db.env are listed under environment, with
+#   the password from app.env;
+# - NEXTCLOUD_ADMIN_* and NEXTCLOUD_TRUSTED_DOMAINS (image README) install
+#   Nextcloud at first start, so the restored config/config.php holds the
+#   database password;
+# - the port uses TRIAL_PORT.
+
+services:
+  db:
+    image: postgres:18.6-alpine
+    restart: always
+    volumes:
+      - db:/var/lib/postgresql:Z
+    environment:
+      - POSTGRES_PASSWORD=${DB_PASSWORD}
+      - POSTGRES_DB=nextcloud
+      - POSTGRES_USER=nextcloud
+  redis:
+    image: redis:8.10.2-alpine
+    restart: always
+  app:
+    image: nextcloud:35.0.1-apache
+    restart: always
+    ports:
+      - 127.0.0.1:${TRIAL_PORT}:80
+    volumes:
+      - nextcloud:/var/www/html:z
+    environment:
+      - POSTGRES_HOST=db
+      - REDIS_HOST=redis
+      - POSTGRES_PASSWORD=${DB_PASSWORD}
+      - POSTGRES_DB=nextcloud
+      - POSTGRES_USER=nextcloud
+      - NEXTCLOUD_ADMIN_USER=${ADMIN_USERNAME}
+      - NEXTCLOUD_ADMIN_PASSWORD=${ADMIN_PASSWORD}
+      - NEXTCLOUD_TRUSTED_DOMAINS=127.0.0.1 localhost app
+    depends_on:
+      - db
+      - redis
+  cron:
+    image: nextcloud:35.0.1-apache
+    restart: always
+    volumes:
+      - nextcloud:/var/www/html:z
+    entrypoint: /cron.sh
+    depends_on:
+      - db
+      - redis
+volumes:
+  db:
+  nextcloud:

@@ -1,0 +1,17 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+.git
+.github
+bin/
+data/
+.tools/
+web/node_modules/
+examples/demo-lab/repo/
+examples/demo-lab/dumps-export/
+docs/
+*.log
+*.db
+*.db-wal
+*.db-shm
+*.private.*

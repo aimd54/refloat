@@ -1,0 +1,63 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.6.1 run ./...
+      - run: go build ./...
+      - run: make tools # pinned restic for integration tests
+      - run: go test -race ./...
+      # The rehearse end-to-end test boots a stack on the shared daemon,
+      # and the drill tests' leak checks remove every drill object they
+      # see, so it runs alone, after them.
+      - run: go test -race -count=1 -timeout 20m -v -run TestRehearseEndToEnd ./internal/rehearse/
+        env:
+          REFLOAT_E2E: "1"
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm run typecheck
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      # The committed dist must match the sources: a stale embed would
+      # ship a UI that silently diverges from the code under review.
+      - run: git diff --exit-code -- web/dist
+
+  trial-harness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The app tests skip "docker compose config" without the plugin.
+      - run: docker compose version
+      # Shell tests with fake docker, restic and refloat, plus "docker
+      # compose config -q" of the ten apps; no container starts.
+      - run: sh examples/l4-trial/test/run-tests.sh
+      - run: shellcheck -x lib.sh run-trial.sh summarize.sh apps/*/*.sh test/*.sh test/fixtures/bin/* test/fixtures/apps/*/*.sh
+        working-directory: examples/l4-trial

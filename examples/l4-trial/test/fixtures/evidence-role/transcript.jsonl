@@ -1,0 +1,1 @@
+{"step":"check:http","detail":"GET http://app:80/status.php expect 200","output":"FATAL:  role \"oc_admin\" does not exist","error":"check failed"}

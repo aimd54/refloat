@@ -1,0 +1,31 @@
+#!/bin/sh
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Test shim for "refloat rehearse": records its arguments in $FAKE_LOG,
+# prints $FAKE_FIXTURES/<basename of --repo>.json and exits like the real
+# command (0 passed, 1 failed, 2 error).
+printf 'refloat %s\n' "$*" >>"$FAKE_LOG"
+if [ "${2:-}" = --help ]; then
+	echo "Usage: refloat rehearse --project NAME [flags]"
+	exit 0
+fi
+repo=""
+while [ $# -gt 0 ]; do
+	if [ "$1" = --repo ]; then
+		repo=$2
+		shift
+	fi
+	shift
+done
+fixture=$FAKE_FIXTURES/$(basename "$repo").json
+if [ ! -f "$fixture" ]; then
+	echo "fake refloat: no fixture $fixture" >&2
+	exit 2
+fi
+cat "$fixture"
+case "$(jq -r .verdict "$fixture")" in
+passed) exit 0 ;;
+failed) exit 1 ;;
+*) exit 2 ;;
+esac

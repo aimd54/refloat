@@ -1,0 +1,34 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Grafana OSS, from the official Docker installation guide: its Docker
+# Compose example, plus the grafana-storage volume and the
+# GF_PLUGINS_PREINSTALL plugin install from the same page.
+# Source: https://grafana.com/docs/grafana/latest/setup-grafana/installation/docker/
+#
+# Portions copyright Grafana Labs and contributors, licensed under
+# AGPL-3.0-only (https://github.com/grafana/grafana/blob/v13.2.3/LICENSING.md).
+# Modified by the Refloat Authors, 2026-12-29.
+#
+# Trial changes, all else as published:
+# - grafana/grafana (OSS) pinned to 13.2.3 instead of grafana-enterprise;
+# - the admin password comes from app.env;
+# - the port is published on 127.0.0.1 only.
+# GF_PLUGINS_PREINSTALL contacts grafana.com at every boot (with
+# preinstall_auto_update on by default). The sandbox denies egress, so
+# expect a failed or degraded drill, and record what happens.
+
+services:
+  grafana:
+    image: grafana/grafana:13.2.3
+    container_name: grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      GF_PLUGINS_PREINSTALL: grafana-clock-panel
+    ports:
+      - '127.0.0.1:${TRIAL_PORT}:3000'
+    volumes:
+      - grafana-storage:/var/lib/grafana
+volumes:
+  grafana-storage: {}

@@ -1,0 +1,47 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Miniflux with PostgreSQL, from the project's basic Compose example.
+# Source: https://github.com/miniflux/v2/blob/2.3.3/contrib/docker-compose/basic.yml
+#
+# Portions copyright the Miniflux authors, licensed under the Apache
+# License, Version 2.0: the text is in probes/LICENSE.
+# Modified by the Refloat Authors, 2026-12-29.
+#
+# Trial changes, all else as published:
+# - images pinned (miniflux 2.3.3, postgres 18.6) instead of latest;
+# - container_name, restart, DEBUG and the commented-out health check are
+#   left out;
+# - the passwords come from app.env; DATABASE_URL keeps its DSN shape,
+#   with the password inside it;
+# - the port is published on 127.0.0.1 only.
+
+services:
+  miniflux:
+    image: miniflux/miniflux:2.3.3
+    ports:
+      - "127.0.0.1:${TRIAL_PORT}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgres://miniflux:${DB_PASSWORD}@db/miniflux?sslmode=disable
+      - RUN_MIGRATIONS=1
+      - CREATE_ADMIN=1
+      - ADMIN_USERNAME=${ADMIN_USERNAME}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD}
+  db:
+    image: postgres:18.6
+    environment:
+      - POSTGRES_USER=miniflux
+      - POSTGRES_PASSWORD=${DB_PASSWORD}
+      - POSTGRES_DB=miniflux
+    volumes:
+      # Postgres 18 keeps its data dir under /var/lib/postgresql/18/docker.
+      - miniflux-db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "miniflux"]
+      interval: 10s
+      start_period: 30s
+volumes:
+  miniflux-db:

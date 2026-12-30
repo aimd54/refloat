@@ -1,0 +1,304 @@
+# Restore drills
+
+A backup that has never been restored is a hypothesis, not a backup.
+Drills test the hypothesis on a schedule, in isolation, within budgets,
+and record evidence.
+
+## Levels
+
+| Level | Name | What actually happens | Default cadence |
+|---|---|---|---|
+| L0 | Config resurrection | The service's compose file is reconstructed from the observed graph (digest-pinned images, `${VAR}` placeholders for secrets) and validated with `docker compose config` | daily |
+| L1 | Repo integrity | The tool's own check against the mapped repository: `restic check`, `borg check` or `kopia snapshot verify` | daily |
+| L2 | Sample restore | N random files + the newest file restore to scratch, checked against the repository (`restic restore --verify`, `borg extract`, `kopia restore`); measured throughput extrapolates a full-restore estimate | weekly |
+| L3 | Data-store restore | The newest PostgreSQL dump found in the mapped snapshot streams into a disposable `postgres:16` sandbox; schema and probe-spec SQL checks must pass | weekly |
+| L4 | Full resurrection | The whole stack is rebuilt from observations, every mapped mount's data restored into fresh `rf-drill-` volumes, the containers booted in dependency order on an egress-denied network, a mapped database dump streamed into the stack's own database, then the probe spec's HTTP/TCP/SQL checks run against the live result | monthly |
+
+L3 finds the failure mode that makes backups worthless quietly: a cron
+job that has been dumping errors, or truncated dumps that restore zero
+tables. A dump that "restores" but contains no data **fails** the drill
+(`probe_failure`).
+
+L4 is the whole hypothesis at once: not "can the config be rebuilt" and
+"can the data be restored" as separate proofs, but *does the actual
+application come back and answer*. It composes the earlier levels
+(L0's reconstructed definition, L2's real restores, L3's dump path) into
+one booted stack and probes it end to end. Wall-clock time is the
+measured RTO for the service, not just its data layer.
+
+Secrets are never stored, so a resurrected stack starts with drill
+placeholders wherever the collector redacted a value; the evidence
+lists exactly which environment variables a real restore needs from
+your password manager. This is by design: L4 proves the *mechanism*
+recovers, and tells you the short list of secrets that make it real.
+
+### Placeholders replace the secret, not the value
+
+The collector stores `[REDACTED]` in place of a secret and keeps the
+rest of the value. L4 swaps only that marker for the constant
+`rf-drill-placeholder`, so a connection string keeps its user, host and
+database:
+
+```
+observed  DATABASE_URL=postgres://app:[REDACTED]@db:5432/app
+drill     DATABASE_URL=postgres://app:rf-drill-placeholder@db:5432/app
+```
+
+The same substitution applies to observed entrypoints, commands and
+`CMD-SHELL` healthchecks (`--admin-password [REDACTED]` becomes
+`--admin-password rf-drill-placeholder`). The plan notes list every
+variable, plus `(entrypoint)`, `(cmd)` or `(healthcheck)`, that a real
+restore must fill from your password manager.
+
+### Database auth inside the sandbox
+
+Placeholders cannot match a database role whose password came back from
+the backup. A restored PostgreSQL data directory keeps the production
+password hashes, and so does a `pg_dumpall` dump, which carries
+`ALTER ROLE ... PASSWORD`. An app connecting over TCP with the
+placeholder would never log in, and the drill would fail on a good
+backup.
+
+So L4 starts every PostgreSQL server of the stack (the official image's
+`docker-entrypoint.sh` running `postgres`, including derived images such
+as Immich's) with a drill-supplied `pg_hba.conf` that trusts the
+stack's own containers and refuses the drill host: the file is copied
+to `/rf-drill/pg_hba.conf` in the container before it first starts, and
+the server gets `-c hba_file=/rf-drill/pg_hba.conf`. The file lives
+outside the data directory, so restored data stays exactly as it was
+backed up, and it dies with the container. Dump sidecars and exporters
+built on a postgres image keep their own entrypoint and are left alone.
+
+MariaDB and MySQL keep their accounts in the data directory, so L4
+changes them in its own copy
+([ADR-0006](adr/0006-second-password-for-mariadb-and-mysql-inside-the-l4-sandbox.md)).
+A server started by the official image's `docker-entrypoint.sh` runs an
+SQL file, kept outside the data directory, that locks out the drill host,
+gives every account that has a password the placeholder as a second one,
+and creates a local account `rf_drill` for the drill's own checks. The
+passwords from production keep working beside it, for apps whose restored
+configuration holds them. Neither production nor the backup is written to.
+
+A MariaDB or MySQL dump, plain or gzip, is loaded into a server whose
+data directory was not restored. The server then restarts, so that
+accounts the dump brought accept the placeholder too. An SQL error fails
+the drill, and so does a dump that has the usual header but not the
+closing `-- Dump completed` line. The transcript gives the number and
+line of an SQL error, not its text, which would quote your data. A dump
+made with `--skip-comments` or `--compact` has neither, so the
+transcript notes that a dump cut between two statements would go
+unnoticed.
+
+The transcript records an `auth` step for each relaxed server, and the
+run's metrics list them under `db_auth_relaxed`. Why this is safe inside
+the sandbox: [security-two-plane.md](security-two-plane.md#database-auth-inside-the-sandbox).
+
+### Roles missing from the backup
+
+A `pg_dump` of one database does not contain the server's roles. An app
+that logs in with a role of its own (Nextcloud creates one named
+`oc_admin`, for example) is then refused by the restored server, and
+some apps keep answering HTTP 200 while they are.
+
+L4 therefore starts the same PostgreSQL servers with connection logging
+on and, once the checks have run, reads each server's log. The drill
+fails with `probe_failure` when another container was refused a role
+that the server still does not have. The summary names the role and the
+database container; the fix is to back up roles too, with `pg_dumpall`,
+or with `pg_dumpall --globals-only` beside `pg_dump`. The names are
+listed in the metrics under `db_missing_roles`, and the transcript
+records a `check:db-roles` step for each server.
+
+Refusals of `pg_isready` and of clients inside the database container
+are ignored, because healthchecks and wait loops run without a real
+role. PostgreSQL 11 and older do not log which program connected: there
+the transcript lists the refused roles and the drill does not fail on
+them. A login that the app first attempts after the checks is not seen.
+
+### What L4 does not prove
+
+A passing L4 means the stack can be rebuilt from your backups and
+answers its probes. It does **not** prove:
+
+- **Credentials.** Secrets are placeholders and database auth is
+  relaxed to trust, so a wrong or lost password is not detected, nor is
+  a production `pg_hba.conf` rule that limits which hosts or databases a
+  role may use. The plan notes list what you must have in your password
+  manager.
+- **Unmapped data.** A mount without a confirmed backup mapping starts
+  from the image's defaults (the plan notes list it), and a mount whose
+  snapshot path is a single file is dropped (a `restore` step in the
+  transcript says so). A bind mount missing from the backup starts from
+  the image's directory, so an app running under a custom user may be
+  unable to write to it.
+- **The outside world.** The sandbox has no egress: SMTP, OAuth/OIDC
+  providers, object storage, license servers and other external
+  services are unreachable.
+- **The exact runtime definition.** Of your compose healthchecks only
+  the `CMD-SHELL` form is carried over (healthchecks built into the
+  image still run); a `user:` override is applied, except to a
+  PostgreSQL, MariaDB or MySQL server whose data directory was not
+  restored (the image's default user initialises a fresh one);
+  `group_add` is not observed;
+  resource limits are the drill's (2 GiB, 2 CPUs per container), and
+  ports are never published.
+- **MariaDB and MySQL accounts limited to production's subnet.** They are
+  refused in the sandbox, as are MariaDB accounts limited by a netmask, so
+  an app that uses one fails its drill although
+  the backup is good. So does an app that sends a redacted password to an
+  account that has none, and, after a dump of all databases, a healthcheck
+  that calls MariaDB's `healthcheck.sh`.
+- **Other database engines.** Only PostgreSQL, MariaDB and MySQL dumps are
+  restored, and only these engines get table checks. The Percona, Bitnami
+  and LinuxServer images are not among them. Other databases are verified
+  through their own volumes, healthchecks and ports. When the backup
+  holds a dump that no server of the stack can take, the stack runs a
+  database (MongoDB and the like, not a cache such as Redis), and
+  no database data directory was restored, L4 fails with
+  `restore_error`: the app would only show an empty install. A
+  restored data directory (such as MariaDB's `/var/lib/mysql`) makes the
+  dump unnecessary, and the transcript says so. Only the
+  default data paths of the common images are recognised: a server started
+  with its own `--datadir` or `--dbpath` counts as not restored, unless it
+  is a MariaDB or MySQL server with `--datadir`. A stack
+  that runs no database server (an SQLite app) fails over an unused dump
+  only when no volume was restored either.
+
+## What a run produces
+
+- **status**: `passed` or `failed`
+- **failure taxonomy**: `repo_unreachable`, `snapshot_missing`,
+  `integrity_error`, `restore_error`, `start_failure`, `probe_failure`,
+  `budget_exceeded`, `internal_error`; the category tells you *what to
+  fix*, not just that something broke
+- **measured RTO**: wall-clock milliseconds for the restore path
+- **metrics**: sampled bytes, throughput, extrapolated full-restore time
+- **evidence bundle**: `tar.zst` with a step-by-step `transcript.jsonl`
+  (secrets scrubbed) and artifacts like the generated compose file
+- **recovery closure report** (L4): `closure.txt` and `closure.json`
+  in the bundle: what a real restore still needs that no backup
+  contains (see below)
+
+Passes stamp the runbook chapter of the service; failures notify via
+ntfy.
+
+## Recovery closure report
+
+A passing L4 drill proves the mechanism recovers. The closure report
+lists what a real restore on a new box still needs that no backup
+contains, so the result is a to-do list, not just a green light. Every
+L4 run writes it, passed or failed (a failed run reports what it had
+learned when it stopped):
+
+- `closure.txt` in the evidence bundle, for people
+- `closure.json` in the evidence bundle, for tools: `service`,
+  `recovery_point`, `skew_ns`, and `findings` (each with `kind`,
+  `severity`, `subject`, `detail`, `fix`)
+- run metrics `closure_blockers` and `closure_gaps`
+- `GET /api/v1/drill-runs/{id}/closure`, which returns `closure.json`
+  (404 for runs without a report)
+- the Drill Center: an L4 run's transcript view lists the findings above
+  the transcript
+
+The **recovery point** is the time of the oldest backup the restore
+used: the snapshot time of a restored folder, the file time of a
+database dump. A restore is only as fresh as its oldest part.
+
+| Severity | Meaning |
+|---|---|
+| blocker | The restore cannot bring your data back until you fix it |
+| gap | A real restore needs something no backup contains, or pairs data from different days; the drill worked around it |
+| info | Worth knowing; no backup change needed |
+
+| Kind | Severity | Raised when |
+|---|---|---|
+| `secret-required` | gap | A secret was redacted at collection time: an environment variable, or a value in an entrypoint, a command or a `CMD-SHELL` healthcheck (subject `<container> (entrypoint)`, `(cmd)` or `(healthcheck)`). No backup holds it, so the drill used a placeholder |
+| `unbacked-mount` | gap (**blocker** for a PostgreSQL, MariaDB or MySQL data dir with no dump, info for one rebuilt from a dump) | No confirmed backup mapping covers a mount. Paths the new box provides itself (`/etc/localtime`, `/etc/timezone`, the docker socket, anything under `/proc`, `/sys`, `/dev`, `/run`, `/var/run`) are skipped |
+| `file-mount` | gap | The backup holds the mount as a single file; a volume cannot stand in for it, so the drill used the image default and a real restore copies it by hand |
+| `unpinned-image` | gap | The image was observed without a digest; on a new box the tag can pull a different version |
+| `recovery-point-skew` | gap | The oldest and newest backups the restore used are more than 24 hours apart |
+| `live-datadir` | gap | A PostgreSQL, MariaDB or MySQL data dir was restored from a file copy and no dump of it exists |
+| `db-auth-not-verified` | info | The drill opened the database without passwords (a drill-only `pg_hba.conf`), so the passwords your apps store were not tested |
+
+Example: an Immich stack whose photo library is backed up weekly (the
+last good run was nine days ago), whose database is dumped daily, and
+whose Caddyfile is in no backup.
+
+```text
+Recovery closure report for immich
+Recovery point: 2026-09-12 03:00 UTC, the oldest backup this restore used.
+The backups it combines span 9 days.
+0 blockers, 4 gaps, 2 notes.
+
+Gaps: close these before you rely on this restore.
+  - caddy mount /etc/caddy/Caddyfile (host path /srv/caddy/Caddyfile) is in no backup: the drill started it from the image defaults.
+    Fix: Add /srv/caddy/Caddyfile to a backup, or confirm in Refloat that it holds nothing you need.
+  - database needs POSTGRES_PASSWORD, and no backup contains it: the drill ran with a placeholder.
+    Fix: Keep POSTGRES_PASSWORD for database in your password manager; a real restore must set it again.
+  - immich-server needs DB_PASSWORD, and no backup contains it: the drill ran with a placeholder.
+    Fix: Keep DB_PASSWORD for immich-server in your password manager; a real restore must set it again.
+  - The immich-server data at /usr/src/app/upload is 9 days older than the database dump: a restore pairs data from 2026-09-12 with data from 2026-09-21.
+    Fix: Back up this service in one job (dump the database first, then snapshot every path in the same backup run) so all of its data shares one recovery point.
+
+Notes: worth knowing, no backup change needed.
+  - The drill opened database to the placeholder password it gave your apps, because no backup holds the real ones. Whether your apps' saved database passwords still match was not tested.
+    Fix: Keep the database passwords in your password manager and set them exactly as before on the new box.
+  - database keeps its database in /var/lib/postgresql/data (host path /srv/immich/postgres), which is in no backup; the drill rebuilt it from the database dump instead.
+    Fix: Nothing to do while the dump job keeps running: restoring from a dump is the reliable way.
+```
+
+### Consistency check for restored data directories
+
+A copy of a postgres data directory taken while the database runs can
+boot and answer every probe while holding half-written pages. When L4
+restores a data directory (rather than streaming a dump) for a
+PostgreSQL server it started on its drill `pg_hba.conf` (see "Database
+auth inside the sandbox"), it runs `pg_amcheck --all --install-missing`
+in the drill copy right after the database is ready and before any app
+starts. The extension is created in the drill copy only; production is
+never touched. Other servers are not checked and get no `consistency`
+metric.
+
+| pg_amcheck result | Drill outcome | `consistency` metric |
+|---|---|---|
+| exit 0 | continues | `passed` |
+| exit 2 (corruption found) | fails with `probe_failure`; the output is in the transcript | `corrupt` |
+| not installed (PostgreSQL 13 or older) or could not run (exit 1) | continues; the transcript says the check was skipped | `skipped` |
+
+A passing check does not make a live copy safe: it finds damaged pages,
+not half-applied transactions. That is why the closure report still
+raises `live-datadir` until a dump exists.
+
+## Budgets and windows
+
+Per-drill overrides live in the drill's `budgets` JSON:
+
+```json
+{ "max_wall_clock": "30m", "max_scratch_mb": 10240, "sample_files": 5 }
+```
+
+`max_wall_clock` is a Go duration (`"45m"`, `"2h"`); `max_scratch_mb`
+is in MiB. Unknown keys are ignored.
+
+Defaults: 5 min (L0) / 20 min (L1) / 30 min (L2, L3) / 45 min (L4) wall,
+10 GiB scratch (20 GiB for L4, whose restores are full, not sampled),
+5 sampled files, concurrency 1 lab-wide. A time window (e.g. 02:00 –
+06:00) restricts when scheduled runs may start; "Run now" bypasses the
+window but never the budgets.
+
+## Runners
+
+Each drill picks a **runner**: the Docker engine that builds its
+sandbox. The default is local; add a named remote engine (e.g. an
+expendable second box) under Settings and the Drill Center offers it per
+drill. restic still runs on the Refloat host and streams to the chosen
+engine, so a remote runner needs the backup repository reachable from the
+Refloat host. Setup and threat model: [socket-proxy.md](socket-proxy.md)
+and [security-two-plane.md](security-two-plane.md#remote-runners).
+
+## Isolation guarantees
+
+See [security-two-plane.md](security-two-plane.md#drill-plane). Short
+version: `rf-drill-*` names + labels, internal-only networks, no
+published ports, digest-pinned images, resource caps, fresh volumes
+only, TTL orphan GC across every configured runner.

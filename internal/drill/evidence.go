@@ -1,0 +1,186 @@
+// Copyright The Refloat Authors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package drill
+
+import (
+	"archive/tar"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/klauspost/compress/zstd"
+)
+
+// Recorder builds the evidence bundle for one drill run: a transcript
+// of every step plus captured artifacts, packed into a tar.zst at the
+// end. Every write passes the run's redaction set: drill-time secrets
+// exist only in memory (design doc, "Drill engine").
+type Recorder struct {
+	dir      string
+	redact   []string
+	steps    *os.File
+	failed   bool
+	artifact map[string]bool
+	onStep   func(step, detail, errText string) // live progress; nil = none
+}
+
+type transcriptStep struct {
+	TS     string `json:"ts"`
+	Step   string `json:"step"`
+	Detail string `json:"detail,omitempty"`
+	Output string `json:"output,omitempty"`
+	Err    string `json:"error,omitempty"`
+}
+
+func newRecorder(baseDir, runID string) (*Recorder, error) {
+	dir := filepath.Join(baseDir, runID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, "transcript.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	return &Recorder{dir: dir, steps: f, artifact: map[string]bool{}}, nil
+}
+
+// AddSecret registers a value to be redacted from everything recorded
+// after this call.
+func (r *Recorder) AddSecret(value string) {
+	if value != "" {
+		r.redact = append(r.redact, value)
+	}
+}
+
+func (r *Recorder) scrub(s string) string {
+	for _, secret := range r.redact {
+		s = strings.ReplaceAll(s, secret, "[REDACTED]")
+	}
+	return s
+}
+
+// Step records one transcript entry.
+func (r *Recorder) Step(step, detail, output string, err error) {
+	entry := transcriptStep{
+		TS:     time.Now().UTC().Format(time.RFC3339),
+		Step:   step,
+		Detail: r.scrub(detail),
+		Output: r.scrub(truncate(output, 4000)),
+	}
+	if err != nil {
+		entry.Err = r.scrub(err.Error())
+		r.failed = true
+	}
+	raw, _ := json.Marshal(entry)
+	fmt.Fprintf(r.steps, "%s\n", raw)
+	if r.onStep != nil {
+		r.onStep(entry.Step, entry.Detail, entry.Err)
+	}
+}
+
+// Artifact stores a named file (generated compose.yaml, log tails…)
+// in the bundle.
+func (r *Recorder) Artifact(name string, content []byte) error {
+	name = filepath.Base(name)
+	r.artifact[name] = true
+	return os.WriteFile(filepath.Join(r.dir, name), []byte(r.scrub(string(content))), 0o600)
+}
+
+// Close packs the bundle into <dir>.tar.zst, removes the working dir,
+// and returns the bundle path.
+func (r *Recorder) Close() (string, error) {
+	r.steps.Close()
+
+	bundlePath := r.dir + ".tar.zst"
+	out, err := os.Create(bundlePath)
+	if err != nil {
+		return "", err
+	}
+	defer out.Close()
+	zw, err := zstd.NewWriter(out)
+	if err != nil {
+		return "", err
+	}
+	tw := tar.NewWriter(zw)
+
+	entries, err := os.ReadDir(r.dir)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		f, err := os.Open(filepath.Join(r.dir, entry.Name()))
+		if err != nil {
+			continue
+		}
+		hdr := &tar.Header{Name: entry.Name(), Mode: 0o600, Size: info.Size(), ModTime: info.ModTime()}
+		if err := tw.WriteHeader(hdr); err != nil {
+			f.Close()
+			return "", err
+		}
+		if _, err := io.Copy(tw, f); err != nil {
+			f.Close()
+			return "", err
+		}
+		f.Close()
+	}
+	if err := tw.Close(); err != nil {
+		return "", err
+	}
+	if err := zw.Close(); err != nil {
+		return "", err
+	}
+	// The bundle is legal evidence of a drill; a swallowed write error
+	// here would mean a stamp pointing at a corrupt file.
+	if err := out.Close(); err != nil {
+		return "", err
+	}
+	_ = os.RemoveAll(r.dir)
+	return bundlePath, nil
+}
+
+// ReadBundleFile extracts one file from an evidence bundle.
+func ReadBundleFile(bundlePath, name string) ([]byte, error) {
+	f, err := os.Open(bundlePath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	zr, err := zstd.NewReader(f)
+	if err != nil {
+		return nil, err
+	}
+	defer zr.Close()
+	tr := tar.NewReader(zr)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if hdr.Name == name {
+			return io.ReadAll(io.LimitReader(tr, 10<<20))
+		}
+	}
+	return nil, fmt.Errorf("%s not found in bundle", name)
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}

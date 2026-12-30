@@ -1,0 +1,8 @@
+#!/bin/sh
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Test shim for docker: records its arguments in $FAKE_LOG and succeeds
+# without output, so "docker ps -q" and "docker volume ls -q" list nothing.
+printf 'docker %s\n' "$*" >>"$FAKE_LOG"
+exit 0

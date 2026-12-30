@@ -1,0 +1,92 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Refloat reference deployment: two-plane model.
+#
+#   docker compose up -d                     → observation plane only
+#   docker compose --profile drill up -d     → + drill plane
+#
+# Observation plane: refloat talks to a GET-only socket proxy. Even a
+# fully compromised refloat cannot start, stop, or modify anything
+# through it. Verify yourself: docs/security-two-plane.md.
+#
+# Drill plane (optional): a second, write-capable proxy that the drill
+# runner uses to build disposable rf-drill-* sandboxes. Once enabled,
+# point a drill runner at tcp://drill-proxy:2375: docs/socket-proxy.md,
+# "Drill plane".
+
+services:
+  refloat:
+    image: ghcr.io/aimd54/refloat:latest
+    restart: unless-stopped
+    depends_on:
+      - socket-proxy
+    environment:
+      - DOCKER_HOST=tcp://socket-proxy:2375
+    volumes:
+      - refloat_data:/data
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      - default   # UI + egress (remote repos, ntfy)
+      - observe
+      - drill
+
+  # GET-only observation proxy: every mutating verb is refused upstream
+  # of refloat. linuxserver/socket-proxy denies POST unless POST=1.
+  socket-proxy:
+    image: lscr.io/linuxserver/socket-proxy:latest
+    restart: unless-stopped
+    environment:
+      - CONTAINERS=1
+      - IMAGES=1
+      - NETWORKS=1
+      - VOLUMES=1
+      - INFO=1
+      - VERSION=1
+      - PING=1
+      - EVENTS=1
+      - POST=0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs:
+      - /run
+    networks:
+      - observe
+
+  # Write-capable proxy for the drill runner. Enabled only with
+  # --profile drill; keep it off until you schedule drills.
+  drill-proxy:
+    image: lscr.io/linuxserver/socket-proxy:latest
+    restart: unless-stopped
+    profiles: ["drill"]
+    environment:
+      - CONTAINERS=1
+      - IMAGES=1
+      - NETWORKS=1
+      - VOLUMES=1
+      - INFO=1
+      - VERSION=1
+      - PING=1
+      - POST=1
+      - EXEC=1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs:
+      - /run
+    networks:
+      - drill
+
+volumes:
+  refloat_data:
+
+networks:
+  default: {}
+  # The proxy networks are internal: the socket proxies are reachable
+  # only from refloat, never from outside the compose project.
+  observe:
+    internal: true
+  drill:
+    internal: true

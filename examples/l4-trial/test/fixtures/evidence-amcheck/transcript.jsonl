@@ -1,0 +1,1 @@
+{"step":"consistency","detail":"pg_amcheck on trial-miniflux-db-1","output":"btree index \"entries_pkey\": block 3 is not valid","error":"pg_amcheck found corruption"}

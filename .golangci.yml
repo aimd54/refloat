@@ -1,0 +1,24 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+version: "2"
+
+linters:
+  exclusions:
+    rules:
+      # Best-effort by design: deferred/cleanup closes and rollbacks,
+      # writes to in-memory or already-error-checked streams. Closes
+      # whose error can corrupt an artifact (bundle files, encoder
+      # flushes) ARE checked at the call site and don't match these
+      # shapes.
+      - linters: [errcheck]
+        source: '\.Close\(\)( \}\))?$'
+      - linters: [errcheck]
+        source: '\.Rollback\(\)$'
+      - linters: [errcheck]
+        source: 'os\.RemoveAll\('
+      - linters: [errcheck]
+        source: 'fmt\.(Fprintf|Fprint|Fprintln|Sscanf)\('
+
+formatters:
+  enable: [gofmt]

@@ -1,0 +1,9 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Invented passwords of the disposable trial apps"
+paths = ['''examples/l4-trial/apps/[^/]+/app\.env$''']

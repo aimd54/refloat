@@ -1,0 +1,29 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Vaultwarden, from the official wiki's Docker Compose page.
+# Source: https://github.com/dani-garcia/vaultwarden/wiki/Using-Docker-Compose
+#
+# Portions copyright the Vaultwarden contributors, licensed under
+# AGPL-3.0-only (https://github.com/dani-garcia/vaultwarden/blob/1.37.3/LICENSE.txt).
+# Modified by the Refloat Authors, 2026-12-29.
+#
+# Trial changes, all else as published:
+# - image pinned (1.37.3) instead of latest;
+# - ./vw-data is ${TRIAL_DATA}/vaultwarden/vw-data;
+# - ADMIN_TOKEN (from app.env) enables the admin API the seed uses
+#   (https://github.com/dani-garcia/vaultwarden/wiki/Enabling-admin-page);
+# - the port is published on 127.0.0.1 only.
+
+services:
+  vaultwarden:
+    image: vaultwarden/server:1.37.3
+    container_name: vaultwarden
+    restart: always
+    environment:
+      SIGNUPS_ALLOWED: "true"
+      ADMIN_TOKEN: ${ADMIN_TOKEN}
+    volumes:
+      - ${TRIAL_DATA:-/srv/rf-trial}/vaultwarden/vw-data:/data
+    ports:
+      - 127.0.0.1:${TRIAL_PORT}:80

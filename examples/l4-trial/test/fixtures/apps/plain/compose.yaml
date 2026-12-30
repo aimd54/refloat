@@ -1,0 +1,7 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Test fixture: never parsed; the docker shim only records arguments.
+services:
+  demo:
+    image: busybox:1.37.0

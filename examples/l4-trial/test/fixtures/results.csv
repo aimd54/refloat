@@ -1,0 +1,17 @@
+app,backup_style,verdict,failure_class,drill_ms,closure_blockers,closure_gaps,uncovered_mounts,auto_notes,hand_holding_notes
+immich,dump,passed,,412000,0,4,1,,
+immich,live,passed,,398000,0,5,0,auto:egress-at-boot,
+miniflux,dump,passed,,80000,0,3,1,,
+miniflux,live,failed,start_failure,200000,0,3,0,auto:pg-auth-failed,
+paperless,dump,failed,probe_failure,190000,0,4,2,,
+paperless,dump,passed,,185000,0,4,2,,
+paperless,live,passed,,210000,0,5,2,auto:egress-at-boot,
+nextcloud,dump,passed,,140000,0,4,1,auto:pg-role-missing,
+nextcloud,live,passed,,150000,1,4,0,,
+wordpress,dump,passed,,85000,0,3,1,auto:dump-not-applied,
+wordpress,live,passed,,90000,0,3,0,,manual: restarted wordpress after the drill booted
+vaultwarden,live,passed,,60000,0,1,0,,
+uptime-kuma,live,error,,0,,,0,error: no container on the source engine carries the label com.docker.compose.project=trial-uptime-kuma (compose projects seen: none); the stack must be running (or at least created) there,
+jellyfin,live,passed,,65000,0,2,1,,
+grafana,live,failed,start_failure,120000,0,1,0,auto:egress-at-boot,
+caddy,live,harness_error,,,,,,harness: seed.sh failed,

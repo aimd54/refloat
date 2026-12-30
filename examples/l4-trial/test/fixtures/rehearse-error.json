@@ -1,0 +1,12 @@
+{
+  "project": "trial-plain",
+  "verdict": "error",
+  "failure_class": "",
+  "summary": "",
+  "error": "no container on the source engine carries the label com.docker.compose.project=trial-plain (compose projects seen: none); the stack must be running (or at least created) there",
+  "drill_ms": 0,
+  "total_ms": 412,
+  "mounts": [],
+  "metrics": {},
+  "closure": null
+}

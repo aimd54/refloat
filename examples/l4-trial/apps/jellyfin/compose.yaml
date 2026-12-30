@@ -1,0 +1,21 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Jellyfin, one container set up from what the image declares: port 8096,
+# state in /config, a disposable /cache.
+# Source: https://github.com/jellyfin/jellyfin-packaging/blob/12a5fb713de032ee311b5ec9c2639293aa329665/docker/Dockerfile
+#
+# /media is the library path seed.sh registers; prepare.sh puts a photo in
+# it. The port is published on 127.0.0.1 only.
+
+services:
+  jellyfin:
+    container_name: jellyfin
+    image: jellyfin/jellyfin:12.1.20260915-010956
+    restart: unless-stopped
+    volumes:
+      - "${TRIAL_DATA:-/srv/rf-trial}/jellyfin/media:/media"
+      - "${TRIAL_DATA:-/srv/rf-trial}/jellyfin/config:/config"
+      - "${TRIAL_DATA:-/srv/rf-trial}/jellyfin/cache:/cache"
+    ports:
+      - "127.0.0.1:${TRIAL_PORT}:8096"

@@ -1,0 +1,83 @@
+# Backup tools
+
+Refloat reads backups made by **restic**, **borg** (1.2 or later) and
+**kopia**. It never makes, changes or prunes a backup. Each repository
+is added once, with its tool, its address and its password. After that,
+everything works the same whichever tool made it: measured RPO, triage,
+confidence scores and the runbook, and drills L1 to L4.
+
+## Adding a repository
+
+In **Settings → Backup repositories**, or in step 2 of the setup
+wizard, pick the tool, then give the address and the password. The
+password is stored age-encrypted and only ever passed to the tool's
+own process.
+
+| Tool | Address | Password |
+|---|---|---|
+| restic | any repository URI restic accepts: a path, `s3:`, `rest:`, `sftp:`, … | required |
+| borg | a path or an `ssh://user@host/./repo` URL | the passphrase; leave it empty for an unencrypted repository |
+| kopia | a path or `filesystem:<path>`; `s3:<endpoint>/<bucket>[/<prefix>]`; `b2:<bucket>[/<prefix>]`; `rclone:<remote>:<path>` | required |
+
+Credentials for remote storage, such as `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY` for S3, `B2_KEY_ID` and `B2_KEY` for B2, or
+`BORG_RSH` for an ssh key, go in the repository's extra environment
+(`env` in `POST /api/v1/repos`). They are stored encrypted too.
+
+## Read-only, per tool
+
+| Tool | How Refloat keeps it read-only |
+|---|---|
+| restic | Only read verbs (`snapshots`, `stats`, `check`, `ls`, `dump`, `restore` into scratch), always with `--no-lock`. |
+| borg | Only `info`, `list`, `check`, `extract` and `export-tar`, always with `--bypass-lock`, so not even a lock file is written. Borg's cache and the keys of known repositories live under `<data>/borg`. |
+| kopia | Each repository is connected with `--readonly`, so kopia itself refuses any write to the storage, and with `--no-persist-credentials`, so the password is never written to disk. Connections live under `<data>/kopia`. |
+
+For defense in depth, give Refloat a credential the storage itself
+treats as read-only or append-only.
+
+## What each drill runs
+
+| Level | restic | borg | kopia |
+|---|---|---|---|
+| L1 | `restic check` | `borg check` | `kopia snapshot verify` |
+| L2 | `restic restore --verify` of a sample | `borg extract` of a sample (borg checks every chunk against its id) | `kopia restore` of a sample (kopia checks every object against its hash) |
+| L3 / L4 | `restic dump` | `borg extract --stdout`, or `borg export-tar` for a directory | `kopia restore` into scratch, streamed from there |
+
+## Finding the binaries
+
+Refloat looks for each tool in its setting (`collector.restic`,
+`backup.borg` or `backup.kopia`, as `{"path": "…"}`). Then it tries the
+`REFLOAT_RESTIC_BIN`, `REFLOAT_BORG_BIN` or `REFLOAT_KOPIA_BIN`
+variable, then `.tools/<tool>`, then `PATH`.
+
+The container image ships all three, pinned by version and checksum,
+with the variables already set:
+
+| Tool | Version | Path in the image |
+|---|---|---|
+| restic | 0.19.1 | `/usr/local/bin/restic` |
+| borg | 1.4.5 | `/usr/local/lib/borg/borg.exe` |
+| kopia | 0.23.1 | `/usr/local/bin/kopia` |
+
+Borg is its project's self-contained Linux build, which needs glibc, so
+the image's base is distroless `base` rather than `static`. Refloat
+itself stays a static binary.
+
+When running Refloat as a binary instead, `make tools` downloads the
+same three releases into `.tools/`.
+
+To use another version, put it on the host or mount it into the
+container, and point the setting or the variable at it. Borg 1.2 and
+later work.
+
+## What differs between the tools
+
+- **Snapshot paths.** Borg records no list of what an archive holds, so
+  Refloat reads the backed-up paths off the archive's recorded command
+  line. A relative path given to `borg create` stays relative and
+  matches no service; give borg absolute paths.
+- **Snapshot times.** Borg prints archive times without a time zone, in
+  the local time of the process that reads them. Refloat runs borg
+  itself, so the times are read in Refloat's own zone.
+- **Tags.** kopia's `tag:` labels count as tags for the mapping
+  heuristics, like restic's. Borg has no tags.

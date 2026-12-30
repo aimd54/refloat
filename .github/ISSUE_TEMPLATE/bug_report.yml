@@ -1,0 +1,41 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+name: Bug report
+description: Something broke, or evidence disagrees with reality
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Suspected **security** issue? Please use the Security tab
+        ("Report a vulnerability") instead of a public issue.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect, what did you get?
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: >
+        For drill problems: the run's transcript (Drill Center → run →
+        transcript) with anything sensitive removed: transcripts are
+        redacted by design, but double-check paths and hostnames before
+        pasting. For collector problems: the collector status error.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: output of /api/v1/version, or image tag
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      placeholder: e.g. compose deploy on debian 12 amd64, rootless docker, …

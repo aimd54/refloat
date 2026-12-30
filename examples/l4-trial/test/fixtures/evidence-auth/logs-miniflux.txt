@@ -1,0 +1,6 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+time=2026-10-02T10:00:01Z level=INFO msg="Starting Miniflux..."
+time=2026-10-02T10:00:02Z level=WARN msg="Unable to fetch feed" error="dial tcp: lookup github.com: no such host"
+pq: password authentication failed for user "miniflux"

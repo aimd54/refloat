@@ -1,0 +1,85 @@
+/*
+Copyright The Refloat Authors
+SPDX-License-Identifier: AGPL-3.0-only
+*/
+
+/* The interface's tokens. Colour means state, and the one accent means
+   flow (live data, running work, the primary action). Dark is the
+   default theme; theme.ts stamps the person's choice on
+   <html data-theme>. */
+
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("@fonts-next/atkinson-hyperlegible-next-latin-wght-normal.woff2")
+    format("woff2-variations");
+}
+
+@font-face {
+  font-family: "Atkinson Hyperlegible Mono";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("@fonts-mono/atkinson-hyperlegible-mono-latin-wght-normal.woff2")
+    format("woff2-variations");
+}
+
+:root {
+  --rf-font-ui: "Atkinson Hyperlegible Next", ui-sans-serif, system-ui, sans-serif;
+  --rf-font-mono: "Atkinson Hyperlegible Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --rf-dur-fast: 150ms;
+  --rf-ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --rf-ease-in: cubic-bezier(0.4, 0, 1, 1);
+}
+
+/* Dark is also the value before theme.ts runs (index.html stamps it). */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --rf-canvas: #0a0f15;
+  --rf-rail: #060a11;
+  --rf-surface: #171a1d;
+  --rf-raised: #1f2226;
+  --rf-grid: #252a32;
+  --rf-border: #30363e;
+  --rf-edge: #6f757e;
+  --rf-text: #e9edf2;
+  --rf-muted: #abb2bb;
+  --rf-accent: #a29dfc;
+  --rf-on-accent: #0a0f15;
+  --rf-accent-tint: #24233a;
+  --rf-ok: #61cb7c;
+  --rf-late: #fec348;
+  --rf-failed: #f75d59;
+  --rf-unknown: #a0a5ac;
+  --rf-ok-tint: #222f2a;
+  --rf-late-tint: #322f27;
+  --rf-failed-tint: #332526;
+  --rf-unknown-tint: #282b2e;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --rf-canvas: #f3f6fb;
+  --rf-rail: #eaedf2;
+  --rf-surface: #ffffff;
+  --rf-raised: #ffffff;
+  --rf-grid: #ced1d6;
+  --rf-border: #d3d6da;
+  --rf-edge: #787a7e;
+  --rf-text: #1e1f21;
+  --rf-muted: #585b5f;
+  --rf-accent: #5e48c8;
+  --rf-on-accent: #ffffff;
+  --rf-accent-tint: #efedfb;
+  --rf-ok: #117034;
+  --rf-late: #9f5e0a;
+  --rf-failed: #99000d;
+  --rf-unknown: #5e646c;
+  --rf-ok-tint: #eff5f0;
+  --rf-late-tint: #f9f3ef;
+  --rf-failed-tint: #faefed;
+  --rf-unknown-tint: #f3f3f4;
+}

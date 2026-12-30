@@ -1,0 +1,735 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+openapi: 3.1.0
+info:
+  title: Refloat API
+  description: >
+    REST API of Refloat, the homelab documentation and restore-drill tool.
+    The API is session-authenticated; read-only API tokens arrive in a
+    later milestone.
+  version: 0.1.1-dev
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+
+paths:
+  /healthz:
+    get:
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: Service is up
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, const: ok }
+
+  /api/v1/version:
+    get:
+      summary: Build version
+      security: []
+      responses:
+        "200":
+          description: Version information
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version: { type: string }
+                  commit: { type: string }
+                  source_url:
+                    type: string
+                    format: uri
+                    description: Source of the running code
+
+  /licenses.txt:
+    get:
+      summary: Licences of Refloat and of the software distributed with it
+      security: []
+      responses:
+        "200":
+          description: The licence texts
+          content:
+            text/plain:
+              schema: { type: string }
+
+  /api/v1/openapi.yaml:
+    get:
+      summary: This document
+      responses:
+        "200": { description: The OpenAPI spec, as YAML }
+
+  /api/v1/auth/status:
+    get:
+      summary: Whether first-run setup is required
+      security: []
+      responses:
+        "200":
+          description: Setup state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  setup_required: { type: boolean }
+                  demo:
+                    type: boolean
+                    description: >-
+                      Present and true when the server runs demo mode: no
+                      sign-in, and actions that would leave the simulated lab
+                      answer 403 with error code "demo".
+
+  /api/v1/auth/setup:
+    post:
+      summary: Create the initial admin account (one-shot)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credentials" }
+      responses:
+        "201": { description: Account created; session cookie set }
+        "409": { description: An account already exists }
+
+  /api/v1/auth/login:
+    post:
+      summary: Log in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Credentials" }
+      responses:
+        "200": { description: Session cookie set }
+        "401": { description: Invalid credentials }
+
+  /api/v1/auth/logout:
+    post:
+      summary: Log out and invalidate the session
+      responses:
+        "200": { description: Session cleared }
+
+  /api/v1/auth/me:
+    get:
+      summary: Current user
+      responses:
+        "200":
+          description: The authenticated user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+
+  /api/v1/events:
+    get:
+      summary: Server-sent event stream (live inventory, drill progress)
+      responses:
+        "200":
+          description: text/event-stream of JSON events
+
+  /api/v1/graph:
+    get:
+      summary: The entity graph (live nodes and edges) with its content hash
+      parameters:
+        - name: kinds
+          in: query
+          description: Comma-separated node kinds to include
+          schema: { type: string }
+        - name: provenance
+          in: query
+          description: Comma-separated edge provenances (observed, inferred, asserted)
+          schema: { type: string }
+        - name: min_confidence
+          in: query
+          schema: { type: number }
+      responses:
+        "200":
+          description: Nodes, edges, and graph hash
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nodes:
+                    type: array
+                    items: { $ref: "#/components/schemas/Entity" }
+                  edges:
+                    type: array
+                    items: { $ref: "#/components/schemas/Edge" }
+                  hash: { type: string }
+
+  /api/v1/entities/{id}:
+    get:
+      summary: One entity with all its edges
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Entity and its edges
+        "404":
+          description: Unknown entity
+
+  /api/v1/entities/{id}/observations:
+    get:
+      summary: "Recent raw (redacted) observation payloads: the evidence view"
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Decompressed observation payloads, newest first
+
+  /api/v1/impact/{id}:
+    get:
+      summary: Reverse-reachability impact analysis ("what breaks if this dies")
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Affected entities, grouped by kind
+
+  /api/v1/timeline:
+    get:
+      summary: "Drift timeline: graph changes grouped by collection cycle"
+      description: >
+        Entities and edges that appeared, changed, or disappeared over time.
+        A 'changed' event uses the same stable-attribute normalization as the
+        graph hash, so a container restart is never reported as drift.
+      parameters:
+        - name: days
+          in: query
+          description: Only cycles within the last N days
+          schema: { type: integer }
+        - name: since
+          in: query
+          description: Only cycles at or after this timestamp
+          schema: { type: string }
+        - name: type
+          in: query
+          description: Comma-separated change types (appeared, changed, disappeared)
+          schema: { type: string }
+        - name: kind
+          in: query
+          description: Comma-separated entity/edge kinds
+          schema: { type: string }
+        - name: object
+          in: query
+          schema: { type: string, enum: [entity, edge] }
+        - name: source
+          in: query
+          schema: { type: string }
+        - name: service
+          in: query
+          description: Scope to one service's member entities
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 500, maximum: 2000 }
+      responses:
+        "200":
+          description: Change cycles, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total: { type: integer }
+                  cycles:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        cycle_ts: { type: string }
+                        sources: { type: array, items: { type: string } }
+                        counts:
+                          type: object
+                          additionalProperties: { type: integer }
+                        changes:
+                          type: array
+                          items: { $ref: "#/components/schemas/GraphChange" }
+
+  /api/v1/collectors:
+    get:
+      summary: Status of every registered collector
+      responses:
+        "200":
+          description: Map of collector name to last-run status
+
+  /api/v1/collect/{name}:
+    post:
+      summary: Trigger an immediate collection run
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+      responses:
+        "202": { description: Run triggered }
+        "404": { description: Unknown collector }
+
+  /api/v1/settings:
+    get:
+      summary: All user-editable settings (never secrets)
+      responses:
+        "200":
+          description: Map of settings key to JSON value
+
+  /api/v1/repos:
+    get:
+      summary: Configured backup repositories (URIs masked, never secrets)
+      responses:
+        "200":
+          description: List of repositories
+    post:
+      summary: Add a backup repository; credentials are age-encrypted at rest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [uri]
+              properties:
+                kind: { type: string, enum: [restic, borg, kopia], default: restic }
+                uri:
+                  type: string
+                  description: >-
+                    restic: any restic repository URI. borg: a path or ssh:// URL.
+                    kopia: a path, filesystem:<path>, s3:<endpoint>/<bucket>[/<prefix>],
+                    b2:<bucket>[/<prefix>] or rclone:<remote>:<path>.
+                password:
+                  type: string
+                  description: Required, except for an unencrypted borg repository.
+                env:
+                  type: object
+                  description: Extra environment secrets (e.g. S3 credentials)
+                  additionalProperties: { type: string }
+      responses:
+        "201": { description: Created; an inventory run is triggered }
+        "400": { description: Invalid input }
+
+  /api/v1/repos/{id}:
+    delete:
+      summary: Remove a repository and every secret in its namespace
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Deleted }
+        "404": { description: Unknown repository }
+
+  /api/v1/services:
+    get:
+      summary: Logical services with membership, measured RPO, restore confidence score, and pending triage counts
+      responses:
+        "200": { description: "Service list; each score ships with its inputs (deepest level, recency decay, RPO factor, volume coverage)" }
+
+  /api/v1/services/{id}:
+    get:
+      summary: "Service detail: members, mappings with provenance, RPO, confidence score"
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Service detail }
+        "404": { description: Unknown service }
+    patch:
+      summary: Update user-owned fields (display name, tier, notes)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                display_name: { type: string }
+                tier: { type: string, enum: [gold, silver, bronze] }
+                notes: { type: string }
+      responses:
+        "200": { description: Updated; origin becomes user }
+
+  /api/v1/triage:
+    get:
+      summary: Suggested mappings awaiting a human decision
+      responses:
+        "200": { description: Triage queue with confidences and rationales }
+
+  /api/v1/triage/{id}:
+    post:
+      summary: Decide a suggestion; the decision survives re-discovery
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [confirm, reject] }
+      responses:
+        "200": { description: Decision recorded as asserted }
+
+  /api/v1/mappings:
+    post:
+      summary: Manually assert a service ↔ backup-path mapping
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service_id, repo_id, path]
+              properties:
+                service_id: { type: string }
+                repo_id: { type: string }
+                path: { type: string }
+      responses:
+        "201": { description: Mapping created as confirmed/asserted }
+
+  /api/v1/probes:
+    get:
+      summary: Loaded probe specs (embedded seeds and user overrides)
+      responses:
+        "200": { description: Spec list with sources and YAML }
+
+  /api/v1/self-drill:
+    get:
+      summary: "Self-protection status: whether Refloat drills its own backup"
+      responses:
+        "200":
+          description: Configuration state, the canned drills, and measured RPO
+    post:
+      summary: Configure self-protection (idempotent)
+      description: >
+        Ensures the "refloat" service, a confirmed mapping to the repo+path
+        holding the data-dir backup, and canned L1/L2 drills.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [repo_id, path]
+              properties:
+                repo_id: { type: string }
+                path: { type: string }
+      responses:
+        "200": { description: Updated self-protection status }
+        "404": { description: Unknown repository }
+
+  /api/v1/drills:
+    get:
+      summary: Configured drills with their latest run
+      responses:
+        "200": { description: Drill list }
+    post:
+      summary: Schedule a drill for a service (levels 0–4)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service_id, level]
+              properties:
+                service_id: { type: string }
+                level: { type: integer, minimum: 0, maximum: 4 }
+                schedule: { type: string, description: "cron; defaults per level" }
+                budgets:
+                  type: object
+                  properties:
+                    max_wall_clock: { type: string }
+                    max_scratch_mb: { type: integer }
+                    sample_files: { type: integer }
+                window_start: { type: string, example: "03:00" }
+                window_end: { type: string, example: "06:00" }
+                runner: { type: string, description: "named drill runner; empty = default local engine" }
+      responses:
+        "201": { description: Drill scheduled }
+
+  /api/v1/drill-runners:
+    get:
+      summary: Selectable drill runners (default local plus configured remote profiles)
+      responses:
+        "200": { description: "{ runners: [name, …] }: names only; hosts may carry credentials" }
+
+  /api/v1/drills/{id}:
+    patch:
+      summary: Update schedule, budgets, window, or enabled state
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Updated }
+    delete:
+      summary: Remove a drill
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Deleted }
+
+  /api/v1/drills/{id}/run:
+    post:
+      summary: Run a drill now (manual runs bypass the time window)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "202": { description: Triggered }
+
+  /api/v1/drill-runs:
+    get:
+      summary: Drill run history
+      parameters:
+        - { name: drill_id, in: query, schema: { type: string } }
+        - { name: service_id, in: query, schema: { type: string } }
+      responses:
+        "200": { description: Runs, newest first, with status, failure taxonomy, RTO, metrics }
+
+  /api/v1/drill-runs/{id}:
+    get:
+      summary: One run with metrics
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Run detail }
+
+  /api/v1/drill-runs/{id}/transcript:
+    get:
+      summary: The run's evidence transcript (JSON lines, redacted)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: transcript.jsonl content }
+
+  /api/v1/drill-runs/{id}/evidence:
+    get:
+      summary: Download the full evidence bundle (tar.zst)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Bundle download }
+
+  /api/v1/drill-runs/{id}/closure:
+    get:
+      summary: The L4 recovery closure report (closure.json from the evidence bundle)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: "{service, recovery_point, skew_ns, findings: [{kind, severity, subject, detail, fix}]}" }
+        "404": { description: The run has no evidence bundle or no closure report (not an L4 run) }
+
+  /api/v1/settings/{key}:
+    put:
+      summary: Write a setting within the editable namespaces
+      parameters:
+        - { name: key, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {}
+      responses:
+        "200": { description: Stored }
+        "403": { description: Key outside the editable namespaces }
+
+  /api/v1/runbook/exports:
+    post:
+      summary: Generate and persist a runbook export
+      description: >
+        Assembles the recovery runbook from the live graph, drill history,
+        and confirmed mappings, renders Markdown (user template override at
+        <data>/templates/runbook.md.tmpl), and writes runbook.md + graph.json
+        under <data>/exports/<id>/, stamped with the generating graph hash.
+      responses:
+        "201": { description: The recorded export (id, created_at, path, graph_hash) }
+    get:
+      summary: Export history
+      responses:
+        "200": { description: "Exports, newest first, each with stale: true when the live graph hash differs" }
+
+  /api/v1/runbook/exports/{id}/download:
+    get:
+      summary: Download the exported runbook.md
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Markdown document }
+        "404": { description: Unknown export or file missing on disk }
+
+  /metrics:
+    get:
+      summary: Prometheus text-exposition metrics (off by default)
+      description: >
+        Restore-readiness metrics for scraping. Sits outside the cookie
+        session: disabled by default (404 when off), and, when a scrape
+        token is configured, requires an Authorization: Bearer header.
+      security: []
+      responses:
+        "200":
+          description: Prometheus exposition (text/plain; version=0.0.4)
+          content:
+            text/plain: {}
+        "401":
+          description: A scrape token is configured and was missing or wrong
+        "404":
+          description: The metrics endpoint is disabled
+
+  /api/v1/metrics/status:
+    get:
+      summary: Whether the metrics endpoint is enabled and token-guarded
+      responses:
+        "200":
+          description: Metrics exposure status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  token_configured: { type: boolean }
+                  endpoint: { type: string }
+
+  /api/v1/metrics/token:
+    put:
+      summary: Set the scrape bearer token (stored encrypted)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        "200": { description: Stored }
+    delete:
+      summary: Remove the scrape bearer token
+      responses:
+        "200": { description: Deleted }
+
+  /api/v1/notifications:
+    get:
+      summary: Notification delivery log (newest first)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 50 } }
+      responses:
+        "200": { description: "Log entries: kind (drill_failed, rpo_breach, weekly_digest, test), payload, delivered, error" }
+
+  /api/v1/notifications/test:
+    post:
+      summary: Send a test message to the configured ntfy target
+      responses:
+        "200": { description: Delivered }
+        "502": { description: ntfy unconfigured or delivery failed }
+
+  /api/v1/notifications/token:
+    put:
+      summary: Store the ntfy access token (encrypted at rest, never in plain settings)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        "200": { description: Stored }
+    delete:
+      summary: Remove the stored ntfy access token
+      responses:
+        "200": { description: Deleted }
+
+  /api/v1/runbook/exports/{id}/html:
+    get:
+      summary: The print-ready HTML runbook, served inline for viewing/printing
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Self-contained HTML with an embedded print stylesheet
+          content:
+            text/html: {}
+        "404":
+          description: Unknown export or missing file
+
+  /api/v1/runbook/exports/{id}/graph:
+    get:
+      summary: Download the export's machine-readable graph.json companion
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: Entity graph snapshot (nodes, edges, graph_hash) }
+        "404": { description: Unknown export or file missing on disk }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: refloat_session
+  schemas:
+    Credentials:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string }
+        password: { type: string, minLength: 10 }
+    User:
+      type: object
+      properties:
+        id: { type: string }
+        username: { type: string }
+        created_at: { type: string, format: date-time }
+    Entity:
+      type: object
+      description: A graph node with stable logical identity and provenance-tracked lifecycle.
+      properties:
+        id: { type: string }
+        kind: { type: string, description: "Host, Container, ComposeProject, Volume, BindMount, Network, Endpoint, BackupRepo, BackupSnapshot, Service, …" }
+        natural_key: { type: string }
+        source: { type: string, description: "Which collector or actor produced it" }
+        attrs: { type: object }
+        first_seen: { type: string }
+        last_seen: { type: string }
+        deleted_at: { type: string, description: "Set when the source stopped reporting it (soft delete)" }
+    Edge:
+      type: object
+      description: A typed relation; provenance is observed, inferred (with rule and confidence), or asserted.
+      properties:
+        id: { type: string }
+        src: { type: string }
+        dst: { type: string }
+        kind: { type: string, description: "RUNS_ON, MOUNTS, MEMBER_OF, ATTACHED_TO, DEPENDS_ON, EXPOSES, STORED_ON, BACKED_UP_BY, POWERED_BY" }
+        provenance: { type: string, enum: [observed, inferred, asserted] }
+        confidence: { type: number }
+        rule_id: { type: string }
+        explanation: { type: string }
+        first_seen: { type: string }
+        last_seen: { type: string }
+    GraphChange:
+      type: object
+      description: One recorded drift event for an entity or edge.
+      properties:
+        id: { type: integer }
+        cycle_ts: { type: string, description: "Collection-cycle timestamp changes are grouped by" }
+        source: { type: string }
+        object_type: { type: string, enum: [entity, edge] }
+        change_type: { type: string, enum: [appeared, changed, disappeared] }
+        kind: { type: string }
+        label: { type: string, description: "Entity natural key, or 'srcKind/srcNK → dstKind/dstNK' for an edge" }
+        ref_id: { type: string }
+        detail:
+          type: object
+          description: "For a 'changed' entity, the attribute keys that differ"
+          properties:
+            fields: { type: array, items: { type: string } }
+        created_at: { type: string }
+
+security:
+  - session: []

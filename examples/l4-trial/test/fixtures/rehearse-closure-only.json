@@ -1,0 +1,20 @@
+{
+  "project": "trial-caddy",
+  "verdict": "passed",
+  "failure_class": "",
+  "summary": "L4 passed in 1m30s",
+  "drill_ms": 90000,
+  "total_ms": 95000,
+  "mounts": [],
+  "metrics": {},
+  "closure": {
+    "service": "trial-caddy",
+    "skew_ns": 0,
+    "findings": [
+      { "kind": "unbacked-mount", "severity": "blocker", "subject": "db /var/lib/postgresql", "detail": "", "fix": "" },
+      { "kind": "unbacked-mount", "severity": "gap", "subject": "caddy /etc/caddy", "detail": "", "fix": "" },
+      { "kind": "secret-required", "severity": "gap", "subject": "caddy", "detail": "", "fix": "" },
+      { "kind": "db-auth-not-verified", "severity": "info", "subject": "db", "detail": "", "fix": "" }
+    ]
+  }
+}

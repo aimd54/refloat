@@ -1,0 +1,10 @@
+#!/bin/sh
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Test shim for restic: records its arguments in $FAKE_LOG and succeeds.
+printf 'restic %s\n' "$*" >>"$FAKE_LOG"
+if [ "${1:-}" = version ]; then
+	echo "restic 0.19.1 (test shim)"
+fi
+exit 0

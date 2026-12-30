@@ -1,0 +1,44 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# build output
+/bin/
+
+# runtime data (SQLite, evidence bundles, exports, generated keys)
+/data/
+*.db
+*.db-wal
+*.db-shm
+
+# pinned local tooling (downloaded, never system-installed)
+/.tools/
+
+# frontend (dist is committed so `go build` alone yields the full binary)
+node_modules/
+
+# scratch
+/tmp/
+coverage.out
+*.log
+
+# local environment
+.env
+.env.*
+!.env.example
+
+# typescript incremental build cache
+*.tsbuildinfo
+
+# demo lab artifacts
+examples/demo-lab/repo/
+examples/demo-lab/dumps-export/
+demo-runbook.md
+
+# ten-app L4 trial output (results, reports, evidence)
+examples/l4-trial/out/
+
+# Private working notes, kept out of the repository
+*.private.*
+
+# tool state written by mise
+/.mise/

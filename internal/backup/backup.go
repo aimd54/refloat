@@ -1,0 +1,224 @@
+// Copyright The Refloat Authors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Package backup is what Refloat needs from a backup tool, whichever it
+// is: a repository's snapshots and size for the collector, and check,
+// list, dump and restore for the drills. Every operation is a read; no
+// Tool can create, change or prune a backup. restic, borg and kopia each
+// implement Tool in their own package, and internal/backup/tools opens
+// the right one for a repository's kind.
+package backup
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"time"
+)
+
+// The repository kinds Refloat understands, as stored on a repository.
+const (
+	KindRestic = "restic"
+	KindBorg   = "borg"
+	KindKopia  = "kopia"
+)
+
+// Kinds lists them in the order the interface offers them.
+var Kinds = []string{KindRestic, KindBorg, KindKopia}
+
+// Known reports whether kind is one of Kinds.
+func Known(kind string) bool {
+	for _, k := range Kinds {
+		if k == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// Repo is everything needed to open a repository read-only.
+type Repo struct {
+	URI      string
+	Password string
+	Env      map[string]string // extra env (e.g. S3 credentials), values decrypted by the caller
+}
+
+// Snapshot is one point-in-time copy of some paths. Paths are absolute,
+// as they were on the backed-up host. ID is what the tool's other
+// operations take; ShortID is for people.
+type Snapshot struct {
+	ID       string           `json:"id"`
+	ShortID  string           `json:"short_id"`
+	Time     time.Time        `json:"time"`
+	Paths    []string         `json:"paths"`
+	Hostname string           `json:"hostname"`
+	Tags     []string         `json:"tags"`
+	Summary  *SnapshotSummary `json:"summary,omitempty"`
+}
+
+type SnapshotSummary struct {
+	TotalFilesProcessed int64 `json:"total_files_processed"`
+	TotalBytesProcessed int64 `json:"total_bytes_processed"`
+}
+
+// RepoStats is a repository's size.
+type RepoStats struct {
+	TotalSize      int64 `json:"total_size"`
+	TotalFileCount int64 `json:"total_file_count"`
+	SnapshotsCount int   `json:"snapshots_count"`
+}
+
+// LsEntry is one node inside a snapshot. Path is absolute; Type is
+// "file", "dir" or "symlink".
+type LsEntry struct {
+	Name  string    `json:"name"`
+	Type  string    `json:"type"`
+	Path  string    `json:"path"`
+	Size  int64     `json:"size"`
+	MTime time.Time `json:"mtime"`
+}
+
+// RestoreSummary counts what a restore wrote.
+type RestoreSummary struct {
+	MessageType   string `json:"message_type"`
+	TotalFiles    int64  `json:"total_files"`
+	FilesRestored int64  `json:"files_restored"`
+	TotalBytes    int64  `json:"total_bytes"`
+	BytesRestored int64  `json:"bytes_restored"`
+}
+
+// Lister is the collector's part of a Tool.
+type Lister interface {
+	Snapshots(ctx context.Context, repo Repo) ([]Snapshot, error)
+	Stats(ctx context.Context, repo Repo) (*RepoStats, error)
+}
+
+// Tool is a backup tool, driven read-only.
+type Tool interface {
+	Lister
+	// Check verifies the repository's structure (drill L1). The output
+	// goes to the evidence transcript whatever the outcome.
+	Check(ctx context.Context, repo Repo) (string, error)
+	// Ls lists up to limit files of a snapshot.
+	Ls(ctx context.Context, repo Repo, snapshotID string, limit int) ([]LsEntry, error)
+	// DumpHead reads the first n bytes of DumpStream.
+	DumpHead(ctx context.Context, repo Repo, snapshotID, path string, n int) ([]byte, error)
+	// DumpStream streams a path out of a snapshot: a file's bytes, or a
+	// directory as a tar whose entries are named by their path without
+	// the leading slash. wait reports the outcome once the stream is
+	// consumed; the stream must be closed.
+	DumpStream(ctx context.Context, repo Repo, snapshotID, path string) (io.ReadCloser, func() error, error)
+	// Restore writes the given paths (absolute, as listed by Ls) under
+	// target, each at target+path, and checks what it wrote against the
+	// repository where the tool can.
+	Restore(ctx context.Context, repo Repo, snapshotID string, includes []string, target string) (*RestoreSummary, error)
+}
+
+// DirMeta is a directory's owner and permission bits.
+type DirMeta struct {
+	UID, GID int
+	Mode     uint32
+}
+
+// DirStater is implemented by a Tool whose DumpStream leaves out the
+// entry of the dumped directory itself.
+type DirStater interface {
+	DirMeta(ctx context.Context, repo Repo, snapshotID, path string) (*DirMeta, error)
+}
+
+// ResolveBinary locates a tool's binary: the configured path, then the
+// environment variable env, then a trusted .tools/<name> found walking up
+// from the working directory (trustedTool), then PATH.
+func ResolveBinary(name, env, configured string) (string, error) {
+	if configured != "" {
+		return configured, nil
+	}
+	if v := os.Getenv(env); v != "" {
+		return v, nil
+	}
+	if dir, err := os.Getwd(); err == nil {
+		for range 6 {
+			candidate := filepath.Join(dir, ".tools", name)
+			if info, err := os.Stat(candidate); err == nil && info.Mode()&0o111 != 0 && trustedTool(candidate) {
+				return candidate, nil
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
+		}
+	}
+	if path, err := exec.LookPath(name); err == nil {
+		return path, nil
+	}
+	return "", fmt.Errorf("%s binary not found: install %s, set %s, or set its path in settings", name, name, env)
+}
+
+// trustedTool reports whether a .tools binary may run: it and its
+// directory belong to root or the current user and are not world-writable.
+func trustedTool(path string) bool {
+	for _, p := range []string{path, filepath.Dir(path)} {
+		info, err := os.Stat(p)
+		if err != nil {
+			return false
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || (st.Uid != 0 && int(st.Uid) != os.Getuid()) || info.Mode().Perm()&0o002 != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// Tail keeps the end of a tool's error output short enough for an error
+// message.
+func Tail(s string, n int) string {
+	if len(s) > n {
+		return s[:n] + "…"
+	}
+	return s
+}
+
+// Head reads the first n bytes of a tool's DumpStream and stops it.
+func Head(ctx context.Context, t Tool, repo Repo, snapshotID, path string, n int) ([]byte, error) {
+	headCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, wait, err := t.DumpStream(headCtx, repo, snapshotID, path)
+	if err != nil {
+		return nil, err
+	}
+	head := make([]byte, n)
+	read, _ := io.ReadFull(stream, head)
+	cancel()
+	stream.Close()
+	_ = wait()
+	if read == 0 {
+		return nil, fmt.Errorf("dump %s: no data", path)
+	}
+	return head[:read], nil
+}
+
+// Count totals the regular files restored under target, for tools that
+// report no summary of their own.
+func Count(target string, wanted int) (*RestoreSummary, error) {
+	s := &RestoreSummary{MessageType: "summary", TotalFiles: int64(wanted)}
+	err := filepath.WalkDir(target, func(_ string, d os.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		s.FilesRestored++
+		s.BytesRestored += info.Size()
+		return nil
+	})
+	s.TotalBytes = s.BytesRestored
+	return s, err
+}

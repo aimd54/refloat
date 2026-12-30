@@ -1,0 +1,35 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Vaultwarden: Bitwarden-compatible password manager server.
+# https://github.com/dani-garcia/vaultwarden
+# Note: vaultwarden defaults to SQLite, so there are no postgres SQL
+# checks here (deviation D6); the data volume plus /alive is the signal.
+apiVersion: probes.refloat.io/v1alpha1
+kind: AppProbe
+metadata:
+  name: vaultwarden
+match:
+  images:
+    - "vaultwarden/server*"
+    - "ghcr.io/dani-garcia/vaultwarden*"
+  compose_service_hints:
+    - vaultwarden
+    - bitwarden
+volumes:
+  - role: data
+    mount_hints:
+      - /data
+restore:
+  order: [vaultwarden]
+  ready:
+    http:
+      path: /alive
+      expect_status: 200
+      timeout: 60s
+checks:
+  - name: alive
+    http:
+      path: /alive
+      expect_status: 200
+success: all

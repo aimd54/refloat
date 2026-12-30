@@ -1,0 +1,27 @@
+{
+  "project": "trial-nextcloud",
+  "verdict": "passed",
+  "failure_class": "",
+  "summary": "L4 passed in 1m24s",
+  "drill_ms": 84213,
+  "total_ms": 97000,
+  "mounts": [
+    { "container": "app", "dest": "/var/www/html", "source": "/var/lib/docker/volumes/trial-nextcloud_nextcloud/_data", "covered": true, "path": "/var/lib/docker/volumes/trial-nextcloud_nextcloud/_data" },
+    { "container": "cron", "dest": "/var/www/html", "source": "/var/lib/docker/volumes/trial-nextcloud_nextcloud/_data", "covered": true, "path": "/var/lib/docker/volumes/trial-nextcloud_nextcloud/_data" },
+    { "container": "db", "dest": "/var/lib/postgresql", "source": "/var/lib/docker/volumes/trial-nextcloud_db/_data", "covered": false }
+  ],
+  "metrics": { "boot_ms": 30123, "closure_blockers": 0, "closure_gaps": 3, "dump_restore_ms": 2400, "restore_ms": 1200 },
+  "closure": {
+    "service": "trial-nextcloud",
+    "recovery_point": "2026-10-02T10:00:00Z",
+    "skew_ns": 0,
+    "findings": [
+      { "kind": "secret-required", "severity": "gap", "subject": "app NEXTCLOUD_ADMIN_PASSWORD", "detail": "app needs NEXTCLOUD_ADMIN_PASSWORD, and no backup contains it: the drill ran with a placeholder.", "fix": "Keep NEXTCLOUD_ADMIN_PASSWORD for app in your password manager; a real restore must set it again." },
+      { "kind": "secret-required", "severity": "gap", "subject": "app POSTGRES_PASSWORD", "detail": "app needs POSTGRES_PASSWORD, and no backup contains it: the drill ran with a placeholder.", "fix": "Keep POSTGRES_PASSWORD for app in your password manager; a real restore must set it again." },
+      { "kind": "secret-required", "severity": "gap", "subject": "db POSTGRES_PASSWORD", "detail": "db needs POSTGRES_PASSWORD, and no backup contains it: the drill ran with a placeholder.", "fix": "Keep POSTGRES_PASSWORD for db in your password manager; a real restore must set it again." },
+      { "kind": "db-auth-not-verified", "severity": "info", "subject": "db", "detail": "The drill let every client into db without a password, because no backup holds the real ones. Whether your apps' saved database passwords still match was not tested.", "fix": "Keep the database passwords in your password manager and set them exactly as before on the new box." },
+      { "kind": "unbacked-mount", "severity": "info", "subject": "db /var/lib/postgresql", "detail": "db keeps its database in /var/lib/postgresql (host path /var/lib/docker/volumes/trial-nextcloud_db/_data), which is in no backup; the drill rebuilt it from the database dump instead.", "fix": "Nothing to do while the dump job keeps running: restoring from a dump is the reliable way." }
+    ]
+  },
+  "evidence": "/tmp/rf/evidence/run1.tar.zst"
+}

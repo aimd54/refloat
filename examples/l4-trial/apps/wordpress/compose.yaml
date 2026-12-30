@@ -1,0 +1,45 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# WordPress with MariaDB, from the official image's compose example.
+# Source: https://hub.docker.com/_/wordpress (section "... via docker compose")
+# Database image: https://hub.docker.com/_/mariadb
+#
+# Portions Copyright (c) 2014 Docker, Inc., from
+# https://github.com/docker-library/docs/blob/1751baa6ae23a2842765f45540480771c384a50c/wordpress/compose.yaml
+# under the MIT License: see examples/l4-trial/THIRD-PARTY.md.
+#
+# Trial changes, all else as published:
+# - the example's mysql:8.0 is replaced by mariadb 11.8.9 (MARIADB_*
+#   variables instead of MYSQL_*); the service keeps the name "db",
+#   though it is not postgres;
+# - wordpress pinned to 7.1.2-apache instead of the bare image name;
+# - the database credentials come from app.env;
+# - the port is published on 127.0.0.1 only.
+
+services:
+  wordpress:
+    image: wordpress:7.1.2-apache
+    restart: always
+    ports:
+      - 127.0.0.1:${TRIAL_PORT}:80
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: ${DB_PASSWORD}
+      WORDPRESS_DB_NAME: wordpress
+    volumes:
+      - wordpress:/var/www/html
+  db:
+    image: mariadb:11.8.9
+    restart: always
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_RANDOM_ROOT_PASSWORD: '1'
+    volumes:
+      - db:/var/lib/mysql
+volumes:
+  wordpress:
+  db:

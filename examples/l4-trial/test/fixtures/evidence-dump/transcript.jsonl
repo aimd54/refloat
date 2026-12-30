@@ -1,0 +1,2 @@
+{"step":"discover","detail":"newest dump artifact selected","output":"/srv/rf-trial/wordpress/dumps/wordpress-20261002T100000Z.sql (sql, 1.2 MB)"}
+{"step":"dump","detail":"a database dump is mapped but the stack has no postgres container; dump not applied","output":"/srv/rf-trial/wordpress/dumps/wordpress-20261002T100000Z.sql"}

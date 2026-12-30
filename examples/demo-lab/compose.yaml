@@ -1,0 +1,65 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Demo lab: a tiny "production" stack for trying Refloat end to end.
+# One web frontend, one PostgreSQL database, and a dump sidecar that
+# simulates the classic homelab backup cron.
+#
+#   docker compose up -d
+#   sh seed.sh          # seed data + create a restic repo with real snapshots
+
+name: demo-lab
+
+services:
+  demo-web:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:80"
+    volumes:
+      - demo_web_content:/usr/share/nginx/html:ro
+    depends_on:
+      - demo-db
+
+  demo-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=demo
+      - POSTGRES_PASSWORD=demo-not-a-real-secret
+      - POSTGRES_DB=demoapp
+    volumes:
+      - demo_pgdata:/var/lib/postgresql/data
+      - demo_dumps:/dumps
+
+  # Simulates the nightly pg_dump cron (every 5 minutes here, so the
+  # demo produces fresh dumps while you watch).
+  demo-dumper:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      - PGPASSWORD=demo-not-a-real-secret
+    volumes:
+      - demo_dumps:/dumps
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          TS=$(date +%Y%m%d-%H%M%S)
+          # Dump to a temp name and move only on success: a failed
+          # pg_dump must not leave an empty .dump behind.
+          if pg_dump -h demo-db -U demo -d demoapp -F c -f /dumps/.demoapp-$TS.tmp 2>/dev/null; then
+            mv /dumps/.demoapp-$TS.tmp /dumps/demoapp-$TS.dump
+            echo "dumped $TS"
+          else
+            rm -f /dumps/.demoapp-$TS.tmp
+            echo "db not ready yet"
+          fi
+          ls -1t /dumps/*.dump 2>/dev/null | tail -n +6 | xargs -r rm --
+          sleep 300
+        done
+
+volumes:
+  demo_web_content:
+  demo_pgdata:
+  demo_dumps:

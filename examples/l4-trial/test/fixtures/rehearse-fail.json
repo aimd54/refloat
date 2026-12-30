@@ -1,0 +1,14 @@
+{
+  "project": "trial-paperless",
+  "verdict": "failed",
+  "failure_class": "start_failure",
+  "summary": "start_failure: webserver did not become ready: not ready within 3m0s",
+  "drill_ms": 200512,
+  "total_ms": 230000,
+  "mounts": [
+    { "container": "webserver", "dest": "/usr/src/paperless/data", "source": "/var/lib/docker/volumes/trial-paperless_data/_data", "covered": true, "path": "/var/lib/docker/volumes/trial-paperless_data/_data" }
+  ],
+  "metrics": { "closure_blockers": 1, "closure_gaps": 2 },
+  "closure": null,
+  "evidence": "/tmp/rf/evidence/run2.tar.zst"
+}

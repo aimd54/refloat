@@ -1,0 +1,1 @@
+{"step":"consistency","detail":"pg_amcheck not found in db (PostgreSQL 13 or older, or a minimal image); consistency check skipped"}

@@ -1,0 +1,224 @@
+// Copyright The Refloat Authors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// Package resticcol inventories restic, borg and kopia repositories
+// alike: snapshots, sizes, and the newest-snapshot timestamps that
+// make RPO a measured number. (It began as restic's alone, and keeps
+// "restic" as its collector name: settings and the API key off it.)
+package resticcol
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"time"
+
+	"github.com/aimd54/refloat/internal/backup"
+	"github.com/aimd54/refloat/internal/collect"
+	"github.com/aimd54/refloat/internal/graph"
+	"github.com/aimd54/refloat/internal/secret"
+	"github.com/aimd54/refloat/internal/store"
+)
+
+// maxSnapshotEntities caps how many recent snapshots become graph nodes
+// per repo; the full list is always in the observation payload.
+const maxSnapshotEntities = 30
+
+// Opener returns the lister for a repository kind (restic, borg, kopia);
+// *tools.Opener's Open satisfies it once adapted with ListerOf.
+type Opener func(kind string) (backup.Lister, error)
+
+type Collector struct {
+	st   *store.Store
+	g    *graph.Service
+	box  *secret.Box
+	open Opener
+	log  *slog.Logger
+}
+
+func New(st *store.Store, g *graph.Service, box *secret.Box, open Opener, log *slog.Logger) *Collector {
+	return &Collector{st: st, g: g, box: box, open: open, log: log}
+}
+
+// NewWithLister inventories every repository through l, whatever its
+// kind. The demo mode uses it.
+func NewWithLister(st *store.Store, g *graph.Service, box *secret.Box, log *slog.Logger, l backup.Lister) *Collector {
+	return New(st, g, box, func(string) (backup.Lister, error) { return l, nil }, log)
+}
+
+// NaturalKey names a repository in the graph: "<kind>/<uri>".
+func NaturalKey(row store.BackupRepo) string { return kindOf(row) + "/" + row.URI }
+
+func kindOf(row store.BackupRepo) string {
+	if row.Kind == "" {
+		return backup.KindRestic
+	}
+	return row.Kind
+}
+
+func (c *Collector) Name() string                   { return "restic" }
+func (c *Collector) DefaultInterval() time.Duration { return time.Hour }
+
+func (c *Collector) Run(ctx context.Context) (collect.Summary, error) {
+	repos, err := c.st.ListBackupRepos()
+	if err != nil {
+		return collect.Summary{}, err
+	}
+	if len(repos) == 0 {
+		return collect.Summary{Note: "no repositories configured"}, nil
+	}
+
+	var sum collect.Summary
+	var failures []error
+	for _, repoRow := range repos {
+		runner, err := c.open(kindOf(repoRow))
+		if err != nil {
+			failures = append(failures, fmt.Errorf("repo %s: %w", secret.SanitizeValue(repoRow.URI), err))
+			continue
+		}
+		n, e, err := c.collectRepo(ctx, runner, repoRow)
+		sum.Entities += n
+		sum.Edges += e
+		if err != nil {
+			failures = append(failures, fmt.Errorf("repo %s: %w", secret.SanitizeValue(repoRow.URI), err))
+		}
+	}
+
+	if _, err := c.g.SnapshotNow(store.Now()); err != nil {
+		return sum, err
+	}
+	if len(failures) > 0 {
+		return sum, errors.Join(failures...)
+	}
+	return sum, nil
+}
+
+func (c *Collector) collectRepo(ctx context.Context, runner backup.Lister, row store.BackupRepo) (int, int, error) {
+	repo, err := c.openRepo(row)
+	if err != nil {
+		return 0, 0, err
+	}
+
+	snaps, err := runner.Snapshots(ctx, *repo)
+	if err != nil {
+		return 0, 0, err
+	}
+	stats, statsErr := runner.Stats(ctx, *repo)
+	if statsErr != nil {
+		c.log.Warn("restic stats failed; continuing with snapshots only", "err", statsErr)
+	}
+
+	ts := store.Now()
+	source := kindOf(row) + ":" + row.ID
+	displayURI := secret.SanitizeValue(row.URI)
+
+	sort.Slice(snaps, func(i, j int) bool { return snaps[i].Time.After(snaps[j].Time) })
+
+	repoAttrs := map[string]any{
+		"kind":           kindOf(row),
+		"uri":            displayURI,
+		"repo_id":        row.ID,
+		"snapshot_count": len(snaps),
+	}
+	if len(snaps) > 0 {
+		newest := snaps[0]
+		repoAttrs["newest_snapshot_id"] = newest.ShortID
+		repoAttrs["newest_snapshot_time"] = newest.Time.UTC().Format(time.RFC3339)
+		repoAttrs["newest_snapshot_paths"] = newest.Paths
+	}
+	if stats != nil {
+		repoAttrs["total_size_bytes"] = stats.TotalSize
+		repoAttrs["total_file_count"] = stats.TotalFileCount
+	}
+
+	nEnt, nEdg := 0, 0
+	repoID, err := c.g.UpsertNode(ts, graph.KindBackupRepo, NaturalKey(row), source, repoAttrs)
+	if err != nil {
+		return nEnt, nEdg, err
+	}
+	nEnt++
+
+	for i, snap := range snaps {
+		if i >= maxSnapshotEntities {
+			break
+		}
+		attrs := map[string]any{
+			"short_id": snap.ShortID,
+			"time":     snap.Time.UTC().Format(time.RFC3339),
+			"paths":    snap.Paths,
+			"tags":     snap.Tags,
+			"hostname": snap.Hostname,
+		}
+		if snap.Summary != nil {
+			attrs["bytes_processed"] = snap.Summary.TotalBytesProcessed
+			attrs["files_processed"] = snap.Summary.TotalFilesProcessed
+		}
+		snapID, err := c.g.UpsertNode(ts, graph.KindBackupSnapshot,
+			NaturalKey(row)+"@"+snap.ID, source, attrs)
+		if err != nil {
+			return nEnt, nEdg, err
+		}
+		nEnt++
+		if err := c.g.UpsertEdge(ts, graph.EdgeInput{
+			Src: snapID, Dst: repoID, Kind: graph.EdgeMemberOf,
+			Provenance: graph.ProvObserved, Source: source, Confidence: 1,
+			RuleID: kindOf(row) + ".snapshot",
+		}); err != nil {
+			return nEnt, nEdg, err
+		}
+		nEdg++
+	}
+
+	payload, err := json.Marshal(map[string]any{
+		"uri":       displayURI,
+		"snapshots": snaps,
+		"stats":     stats,
+	})
+	if err != nil {
+		return nEnt, nEdg, err
+	}
+	if _, err := c.st.InsertObservation(kindOf(row), row.ID, ts, collect.Compress(payload)); err != nil {
+		return nEnt, nEdg, err
+	}
+
+	if _, _, err := c.g.Reconcile(source, ts); err != nil {
+		return nEnt, nEdg, err
+	}
+	return nEnt, nEdg, nil
+}
+
+// openRepo assembles credentials from the encrypted secret store.
+func (c *Collector) openRepo(row store.BackupRepo) (*backup.Repo, error) {
+	repo := &backup.Repo{URI: row.URI, Env: map[string]string{}}
+
+	ct, found, err := c.st.Secret(row.PasswordSecret)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		pw, err := c.box.Decrypt(ct)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt repository password: %w", err)
+		}
+		repo.Password = string(pw)
+	}
+
+	for _, name := range row.EnvKeys {
+		ct, found, err := c.st.Secret(row.SecretKeyPrefix() + "env." + name)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			continue
+		}
+		val, err := c.box.Decrypt(ct)
+		if err != nil {
+			return nil, fmt.Errorf("decrypt env %s: %w", name, err)
+		}
+		repo.Env[name] = string(val)
+	}
+	return repo, nil
+}

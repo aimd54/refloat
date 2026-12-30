@@ -1,0 +1,79 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Immich, from the official release compose file.
+# Source: https://github.com/immich-app/immich/releases/download/v3.2.4/docker-compose.yml
+# Install guide: https://docs.immich.app/install/docker-compose
+#
+# Portions copyright the Immich contributors, licensed under AGPL-3.0
+# (https://github.com/immich-app/immich/blob/v3.2.4/LICENSE).
+# Modified by the Refloat Authors, 2026-12-29.
+#
+# Trial changes, all else as published:
+# - the server and ML images are pinned to v3.2.4 instead of
+#   ${IMMICH_VERSION:-release};
+# - UPLOAD_LOCATION and DB_DATA_LOCATION are ${TRIAL_DATA}/immich/library
+#   and ${TRIAL_DATA}/immich/postgres instead of ./library and ./postgres;
+# - the DB_* settings the official .env file passes with env_file are
+#   listed under environment, so harness settings in app.env stay out of
+#   the containers;
+# - the top-level "name: immich" is dropped (run-trial.sh sets the
+#   project, trial-immich) and the port is published on 127.0.0.1 only.
+
+services:
+  immich-server:
+    container_name: immich_server
+    image: ghcr.io/immich-app/immich-server:v3.2.4
+    volumes:
+      - ${TRIAL_DATA:-/srv/rf-trial}/immich/library:/data
+      - /etc/localtime:/etc/localtime:ro
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_USERNAME: ${DB_USERNAME}
+      DB_DATABASE_NAME: ${DB_DATABASE_NAME}
+    ports:
+      - '127.0.0.1:${TRIAL_PORT}:2283'
+    depends_on:
+      - redis
+      - database
+    restart: always
+    healthcheck:
+      disable: false
+
+  immich-machine-learning:
+    container_name: immich_machine_learning
+    image: ghcr.io/immich-app/immich-machine-learning:v3.2.4
+    volumes:
+      - model-cache:/cache
+    environment:
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_USERNAME: ${DB_USERNAME}
+      DB_DATABASE_NAME: ${DB_DATABASE_NAME}
+    restart: always
+    healthcheck:
+      disable: false
+
+  redis:
+    container_name: immich_redis
+    image: docker.io/valkey/valkey:9@sha256:70739f85ad2ee01a726a965584a0f94895f01b0c60b3cc8b0aeef11eaa6888cf
+    healthcheck:
+      test: redis-cli ping | grep -q PONG || exit 1
+    restart: always
+
+  database:
+    container_name: immich_postgres
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_DB: ${DB_DATABASE_NAME}
+      POSTGRES_INITDB_ARGS: '--data-checksums'
+    volumes:
+      - ${TRIAL_DATA:-/srv/rf-trial}/immich/postgres:/var/lib/postgresql/data
+    shm_size: 128mb
+    restart: always
+    healthcheck:
+      disable: false
+
+volumes:
+  model-cache:

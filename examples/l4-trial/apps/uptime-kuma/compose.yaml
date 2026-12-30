@@ -1,0 +1,27 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Uptime Kuma, from the official compose file.
+# Source: https://github.com/louislam/uptime-kuma/blob/2.5.5/compose.yaml
+#
+# Portions Copyright (c) 2021 Louis Lam, under the MIT License: see
+# examples/l4-trial/THIRD-PARTY.md.
+#
+# Trial changes, all else as published:
+# - image pinned (2.5.5) instead of 2;
+# - ./data is ${TRIAL_DATA}/uptime-kuma/data;
+# - UPTIME_KUMA_DB_TYPE=sqlite answers version 2's first-run database
+#   question without the web wizard (read by server/setup-database.js);
+# - the port is published on 127.0.0.1 only.
+
+services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:2.5.5
+    restart: unless-stopped
+    environment:
+      UPTIME_KUMA_DB_TYPE: sqlite
+    volumes:
+      - ${TRIAL_DATA:-/srv/rf-trial}/uptime-kuma/data:/app/data
+    ports:
+      # <Host Port>:<Container Port>
+      - "127.0.0.1:${TRIAL_PORT}:3001"

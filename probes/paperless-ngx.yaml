@@ -1,0 +1,42 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Paperless-ngx: document management system.
+# https://docs.paperless-ngx.com
+apiVersion: probes.refloat.io/v1alpha1
+kind: AppProbe
+metadata:
+  name: paperless-ngx
+match:
+  images:
+    - "ghcr.io/paperless-ngx/paperless-ngx*"
+  compose_service_hints:
+    - paperless
+    - paperless-ngx
+    - webserver
+requires: [postgres, redis]
+volumes:
+  - role: documents
+    mount_hints:
+      - /usr/src/paperless/media
+  - role: data
+    mount_hints:
+      - /usr/src/paperless/data
+restore:
+  order: [postgres, redis, paperless-ngx]
+  ready:
+    http:
+      path: /
+      expect_status: 200
+      timeout: 120s
+checks:
+  - name: documents-present
+    sql:
+      engine: postgres
+      query: "SELECT count(*) FROM documents_document"
+      expect: "> 0"
+  - name: web-alive
+    http:
+      path: /
+      expect_status: 200
+success: all

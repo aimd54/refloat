@@ -1,0 +1,7 @@
+#!/bin/sh
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Test shim for curl: present for the preflight check, never expected to run.
+printf 'curl %s\n' "$*" >>"$FAKE_LOG"
+exit 1

@@ -17,7 +17,8 @@ checkout of `main`.
 
 ## Build and tests
 
-- [ ] `go vet ./...`, `golangci-lint run` and `go test -race ./...` pass,
+- [ ] `go vet ./...`, `golangci-lint run` and
+      `go test -race -timeout 90m ./...` pass,
       with Docker reachable and the backup tools in place (`make tools`).
 - [ ] `make web` leaves `web/dist` unchanged.
 - [ ] `govulncheck ./...` and `npm audit` report nothing that applies.

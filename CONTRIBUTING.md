@@ -42,7 +42,8 @@ need only the DCO sign-off.
 ```bash
 mise install      # Go, Node and golangci-lint at the versions CI uses (mise.toml)
 make tools        # pinned restic, borg, kopia → .tools/ (no system install)
-go test ./...     # includes Docker integration tests if a daemon is reachable
+make test         # includes Docker integration tests if a daemon is reachable
+                  # (about 35 minutes)
 make web          # rebuild the embedded UI after touching web/src
 ```
 

@@ -24,6 +24,7 @@ type Recorder struct {
 	dir      string
 	redact   []string
 	steps    *os.File
+	stepsErr error // first failed transcript write, returned by Close
 	failed   bool
 	artifact map[string]bool
 	onStep   func(step, detail, errText string) // live progress; nil = none
@@ -77,7 +78,9 @@ func (r *Recorder) Step(step, detail, output string, err error) {
 		r.failed = true
 	}
 	raw, _ := json.Marshal(entry)
-	fmt.Fprintf(r.steps, "%s\n", raw)
+	if _, err := fmt.Fprintf(r.steps, "%s\n", raw); err != nil && r.stepsErr == nil {
+		r.stepsErr = err
+	}
 	if r.onStep != nil {
 		r.onStep(entry.Step, entry.Detail, entry.Err)
 	}
@@ -92,9 +95,16 @@ func (r *Recorder) Artifact(name string, content []byte) error {
 }
 
 // Close packs the bundle into <dir>.tar.zst, removes the working dir,
-// and returns the bundle path.
+// and returns the bundle path. An incomplete transcript is an error, and
+// leaves the working dir unpacked.
 func (r *Recorder) Close() (string, error) {
-	r.steps.Close()
+	closeErr := r.steps.Close()
+	if r.stepsErr != nil {
+		return "", fmt.Errorf("write transcript: %w", r.stepsErr)
+	}
+	if closeErr != nil {
+		return "", fmt.Errorf("close transcript: %w", closeErr)
+	}
 
 	bundlePath := r.dir + ".tar.zst"
 	out, err := os.Create(bundlePath)

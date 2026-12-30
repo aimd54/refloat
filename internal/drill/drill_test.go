@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +102,45 @@ func TestEvidenceRedactionAndBundle(t *testing.T) {
 	}
 	if _, err := ReadBundleFile(bundle, "missing.bin"); err == nil {
 		t.Error("expected error for missing bundle member")
+	}
+}
+
+func TestEvidenceTranscriptWriteErrorFailsClose(t *testing.T) {
+	rec, err := newRecorder(t.TempDir(), "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Step("restore", "first entry", "", nil)
+	// A read-only handle makes the next write fail; closing it succeeds.
+	writable := rec.steps
+	readOnly, err := os.Open(writable.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.steps = readOnly
+	rec.Step("probe", "lost entry", "", nil)
+	rec.steps = writable
+	readOnly.Close()
+	rec.Step("cleanup", "last entry", "", nil)
+
+	if bundle, err := rec.Close(); err == nil || bundle != "" {
+		t.Fatalf("Close() = %q, %v; want no bundle and the write error", bundle, err)
+	}
+}
+
+func TestEvidenceTranscriptCloseErrorFailsClose(t *testing.T) {
+	rec, err := newRecorder(t.TempDir(), "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Step("restore", "entry", "", nil)
+	// Closed early, so the recorder's own close fails.
+	if err := rec.steps.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if bundle, err := rec.Close(); !errors.Is(err, os.ErrClosed) || bundle != "" {
+		t.Fatalf("Close() = %q, %v; want no bundle and the close error", bundle, err)
 	}
 }
 

@@ -61,3 +61,20 @@ jobs:
       - run: sh examples/l4-trial/test/run-tests.sh
       - run: shellcheck -x lib.sh run-trial.sh summarize.sh apps/*/*.sh test/*.sh test/fixtures/bin/* test/fixtures/apps/*/*.sh
         working-directory: examples/l4-trial
+
+  ci-gate:
+    name: CI gate
+    needs: [backend, frontend, trial-harness]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Refuse unless every job above passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            [ "$r" = success ] || { echo "a job this gate covers reported $r"; exit 1; }
+          done

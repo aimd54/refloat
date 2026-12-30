@@ -10,8 +10,9 @@ checkout of `main`.
       prints nothing. Examples use the RFC 5737 range `192.0.2.0/24`.
 - [ ] No private notes are tracked: `git ls-files '*.private.*'` prints
       nothing.
-- [ ] `gitleaks dir .` finds nothing. `.gitleaks.toml` allows the invented
-      passwords of the trial apps.
+- [ ] The *CI gate*, *Publication gate* and *Analyze* checks passed on the
+      commit to tag. `.gitleaks.toml` allows the invented passwords of the
+      trial apps.
 - [ ] Every source file names its licence, and the third-party texts are
       complete: `go test -run 'TestSourceFiles|TestLicenseTexts' .`
 
@@ -33,3 +34,5 @@ checkout of `main`.
       signature verifies:
       `cosign verify ghcr.io/aimd54/refloat:<version> --certificate-identity-regexp '^https://github\.com/aimd54/refloat/\.github/workflows/release\.yml@refs/tags/v' --certificate-oidc-issuer https://token.actions.githubusercontent.com`
 - [ ] The quickstart works on a machine without a GitHub login.
+- [ ] The release page is published from the tag, with notes that say what
+      changed and what to do before an upgrade.

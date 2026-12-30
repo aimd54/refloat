@@ -1,1 +1,0 @@
-import{$ as e,F as o,N as a,V as r}from"./index-CxEk7unN.js";import{i,n}from"./state-D1qYRPb2.js";import{t}from"./StateTag-fU0r6PJp.js";var s=r({__name:`StatusPill`,props:{status:{},of:{default:`run`}},setup(r){let s=r,c=a(()=>s.of===`mapping`?n(s.status):i(s.status));return(a,i)=>(e(),o(t,{state:c.value,label:r.status},null,8,[`state`,`label`]))}});export{s as t};

@@ -9,6 +9,8 @@ import { api, repoAddress, fmtWhen, levelNames } from "../api";
 import LegalLinks from "../components/LegalLinks.vue";
 import SectionCard from "../components/SectionCard.vue";
 import { repoKind, repoKinds, type RepoKind } from "../repoKinds";
+import { reposQuery } from "../repoStatus";
+import RepoStatus from "../components/RepoStatus.vue";
 import RpoCell from "../components/RpoCell.vue";
 import StatusPill from "../components/StatusPill.vue";
 import StateTag from "../components/StateTag.vue";
@@ -19,7 +21,7 @@ const version = useVersion();
 
 const qc = useQueryClient();
 const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: api.settings });
-const { data: repos } = useQuery({ queryKey: ["repos"], queryFn: api.repos });
+const { data: repos } = useQuery(reposQuery);
 const { data: notifications } = useQuery({ queryKey: ["notifications"], queryFn: api.notifications });
 const { data: metricsStatus } = useQuery({ queryKey: ["metrics-status"], queryFn: api.metricsStatus });
 const { data: selfDrill } = useQuery({ queryKey: ["self-drill"], queryFn: api.selfDrill });
@@ -33,7 +35,7 @@ const repoMsg = ref("");
 const addRepo = useMutation({
   mutationFn: () => api.createRepo(repoKindSel.value, repoURI.value, repoPassword.value),
   onSuccess: () => {
-    repoMsg.value = "Repository added. Its snapshots are being read now.";
+    repoMsg.value = "Repository added.";
     repoURI.value = "";
     repoPassword.value = "";
     qc.invalidateQueries({ queryKey: ["repos"] });
@@ -196,17 +198,20 @@ const inputCls =
     <div class="rf-grid rf-grid-2">
       <SectionCard title="Backup repositories (read-only observation)">
         <ul class="space-y-2 mb-4">
-          <li v-for="r in repos" :key="r.id" class="flex items-center justify-between gap-2">
-            <span class="flex items-center gap-2 min-w-0">
-              <span class="rf-chip shrink-0">{{ r.kind }}</span>
-              <code class="text-xs break-all">{{ repoAddress(r) }}</code>
-            </span>
-            <button
-              class="rf-btn rf-btn-danger rf-btn-sm shrink-0"
-              @click="dropRepo.mutate(r.id)"
-            >
-              Remove
-            </button>
+          <li v-for="r in repos" :key="r.id" class="space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="flex items-center gap-2 min-w-0">
+                <span class="rf-chip shrink-0">{{ r.kind }}</span>
+                <code class="text-xs break-all">{{ repoAddress(r) }}</code>
+              </span>
+              <button
+                class="rf-btn rf-btn-danger rf-btn-sm shrink-0"
+                @click="dropRepo.mutate(r.id)"
+              >
+                Remove
+              </button>
+            </div>
+            <RepoStatus :repo="r" />
           </li>
           <li v-if="!repos || repos.length === 0" class="text-muted">No repositories yet.</li>
         </ul>
@@ -237,7 +242,7 @@ const inputCls =
           <button type="submit" :disabled="addRepo.isPending.value" class="rf-btn rf-btn-primary">
             Add repository
           </button>
-          <p v-if="repoMsg" class="text-xs" :class="addRepo.isError.value ? 'text-failed' : 'text-ok'">{{ repoMsg }}</p>
+          <p v-if="repoMsg" :role="addRepo.isError.value ? 'alert' : 'status'" class="text-xs" :class="addRepo.isError.value ? 'text-failed' : 'text-ok'">{{ repoMsg }}</p>
         </form>
       </SectionCard>
 

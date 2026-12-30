@@ -9,7 +9,8 @@ import { api, repoAddress } from "../api";
 import { Check, X } from "lucide-vue-next";
 import SectionCard from "../components/SectionCard.vue";
 import { repoKind, repoKinds, type RepoKind } from "../repoKinds";
-import StateGlyph from "../components/StateGlyph.vue";
+import { reposQuery } from "../repoStatus";
+import RepoStatus from "../components/RepoStatus.vue";
 
 const qc = useQueryClient();
 const step = ref(1);
@@ -26,7 +27,7 @@ const collectNow = useMutation({
 });
 
 // Step 2: a backup repository (restic, borg or kopia).
-const { data: repos } = useQuery({ queryKey: ["repos"], queryFn: api.repos });
+const { data: repos } = useQuery(reposQuery);
 const repoKindSel = ref<RepoKind>("restic");
 const kindInfo = computed(() => repoKind(repoKindSel.value));
 const repoURI = ref("");
@@ -34,13 +35,17 @@ const repoPassword = ref("");
 const repoErr = ref("");
 const addRepo = useMutation({
   mutationFn: () => api.createRepo(repoKindSel.value, repoURI.value, repoPassword.value),
-  onSuccess: async () => {
+  onSuccess: () => {
     repoErr.value = "";
+    repoURI.value = "";
+    repoPassword.value = "";
     qc.invalidateQueries({ queryKey: ["repos"] });
-    await api.collectNow("restic").catch(() => {});
   },
   onError: (e) => (repoErr.value = e instanceof Error ? e.message : "Failed."),
 });
+
+const reposPending = computed(() => repos.value?.some((r) => r.status.state === "pending") ?? false);
+const reposFailed = computed(() => repos.value?.some((r) => r.status.state === "failed") ?? false);
 
 // Step 3: live inventory.
 const { data: services } = useQuery({
@@ -187,14 +192,23 @@ const socketProxySnippet = `services:
           class="rf-input"
         />
         <button type="submit" :disabled="addRepo.isPending.value" class="rf-btn rf-btn-primary">Add repository</button>
-        <p v-if="repoErr" class="text-xs text-failed">{{ repoErr }}</p>
+        <p v-if="repoErr" role="alert" class="text-xs text-failed">{{ repoErr }}</p>
       </form>
-      <ul class="text-xs text-muted mb-4">
-        <li v-for="r in repos" :key="r.id" class="flex items-center gap-1.5"><StateGlyph state="ok" :size="9" /><span class="rf-chip">{{ r.kind }}</span><code>{{ repoAddress(r) }}</code></li>
+      <ul class="space-y-3 mb-4" aria-label="Repositories">
+        <li v-for="r in repos" :key="r.id" class="space-y-1">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="rf-chip shrink-0">{{ r.kind }}</span>
+            <code class="text-xs break-all">{{ repoAddress(r) }}</code>
+          </div>
+          <RepoStatus :repo="r" />
+        </li>
       </ul>
+      <p v-if="reposFailed" class="rf-hint mb-4">
+        You can continue and correct this later: remove the repository in Settings and add it again.
+      </p>
       <div class="flex gap-2">
         <button class="rf-btn" @click="step = 1">Back</button>
-        <button class="rf-btn rf-btn-primary" :disabled="!repos || repos.length === 0" @click="step = 3">Continue</button>
+        <button class="rf-btn rf-btn-primary" :disabled="!repos || repos.length === 0 || reposPending" @click="step = 3">Continue</button>
         <button class="rf-btn rf-btn-quiet" @click="step = 3">Skip for now</button>
       </div>
     </SectionCard>

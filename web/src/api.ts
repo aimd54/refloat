@@ -150,6 +150,18 @@ export interface BackupRepo {
   /** The URI with any embedded credentials masked: show this one. */
   display_uri?: string;
   created_at: string;
+  status: RepoStatus;
+}
+
+/** Whether a repository can be read: the outcome of the last attempt. */
+export interface RepoStatus {
+  state: "unchecked" | "pending" | "ok" | "failed";
+  checked_at?: string;
+  /** What the backup tool said, without credentials. */
+  error?: string;
+  snapshots?: number;
+  /** Only the newest snapshots were counted. */
+  partial?: boolean;
 }
 
 /** How to show a repository's address: masked, never with credentials. */

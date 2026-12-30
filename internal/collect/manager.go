@@ -5,6 +5,7 @@ package collect
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -63,7 +64,8 @@ type Manager struct {
 	mu         sync.Mutex
 	collectors map[string]Collector
 	triggers   map[string]chan struct{}
-	running    map[string]bool
+	requested  map[string]bool   // a run was asked for and has not begun
+	running    map[string]string // when the current run began
 }
 
 func NewManager(st *store.Store, bus Publisher, log *slog.Logger) *Manager {
@@ -73,7 +75,8 @@ func NewManager(st *store.Store, bus Publisher, log *slog.Logger) *Manager {
 		log:        log,
 		collectors: map[string]Collector{},
 		triggers:   map[string]chan struct{}{},
-		running:    map[string]bool{},
+		requested:  map[string]bool{},
+		running:    map[string]string{},
 	}
 }
 
@@ -117,12 +120,20 @@ func (m *Manager) loop(ctx context.Context, name string) {
 		}
 		if m.enabled(name) {
 			m.runOne(ctx, name)
+		} else {
+			m.mu.Lock()
+			m.requested[name] = false
+			m.mu.Unlock()
 		}
 		timer.Reset(m.interval(name))
 	}
 }
 
-// RunNow triggers an immediate run (used by the API and the wizard).
+// ErrDisabled is returned for a run of a collector that is switched off.
+var ErrDisabled = errors.New("disabled in its settings")
+
+// RunNow triggers an immediate run (used by the API and the wizard). A
+// request made during a run is served by one more run after it.
 func (m *Manager) RunNow(name string) error {
 	m.mu.Lock()
 	trigger, ok := m.triggers[name]
@@ -130,11 +141,26 @@ func (m *Manager) RunNow(name string) error {
 	if !ok {
 		return fmt.Errorf("unknown collector %q", name)
 	}
+	if !m.enabled(name) {
+		return fmt.Errorf("collector %q: %w", name, ErrDisabled)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.requested[name] = true
 	select {
 	case trigger <- struct{}{}:
 	default: // a trigger is already pending
 	}
 	return nil
+}
+
+// Awaited reports whether a result dated at (empty for none) is about to
+// be replaced: a run is requested, or the current one began after it.
+func (m *Manager) Awaited(name, at string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	began := m.running[name]
+	return m.requested[name] || (began != "" && at < began)
 }
 
 func (m *Manager) Names() []string {
@@ -162,15 +188,16 @@ func (m *Manager) Statuses() (map[string]Status, error) {
 func (m *Manager) runOne(ctx context.Context, name string) {
 	m.mu.Lock()
 	c := m.collectors[name]
-	if m.running[name] {
+	if m.running[name] != "" {
 		m.mu.Unlock()
 		return
 	}
-	m.running[name] = true
+	m.requested[name] = false
+	m.running[name] = store.Now()
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
-		m.running[name] = false
+		m.running[name] = ""
 		m.mu.Unlock()
 	}()
 

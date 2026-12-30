@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/aimd54/refloat/internal/backup"
+	"github.com/aimd54/refloat/internal/borg"
 	"github.com/aimd54/refloat/internal/collect"
 	"github.com/aimd54/refloat/internal/graph"
 	"github.com/aimd54/refloat/internal/secret"
@@ -80,17 +81,22 @@ func (c *Collector) Run(ctx context.Context) (collect.Summary, error) {
 	var sum collect.Summary
 	var failures []error
 	for _, repoRow := range repos {
-		runner, err := c.open(kindOf(repoRow))
-		if err != nil {
-			failures = append(failures, fmt.Errorf("repo %s: %w", secret.SanitizeValue(repoRow.URI), err))
-			continue
-		}
-		n, e, err := c.collectRepo(ctx, runner, repoRow)
+		n, e, status, err := c.readRepo(ctx, repoRow)
 		sum.Entities += n
 		sum.Edges += e
 		if err != nil {
-			failures = append(failures, fmt.Errorf("repo %s: %w", secret.SanitizeValue(repoRow.URI), err))
+			failures = append(failures, err)
 		}
+		if err != nil && ctx.Err() != nil {
+			// The run was cut short: its shutdown says nothing about the
+			// repository, its time limit does. The rest was not read.
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				status.Error = "The backup tool did not finish in time."
+				c.putStatus(repoRow, status)
+			}
+			break
+		}
+		c.putStatus(repoRow, status)
 	}
 
 	if _, err := c.g.SnapshotNow(store.Now()); err != nil {
@@ -125,17 +131,46 @@ func (c *Collector) Refresh(ctx context.Context, row store.BackupRepo) error {
 	return err
 }
 
-func (c *Collector) collectRepo(ctx context.Context, runner backup.Lister, row store.BackupRepo) (int, int, error) {
-	repo, err := c.openRepo(row)
-	if err != nil {
-		return 0, 0, err
+func (c *Collector) putStatus(row store.BackupRepo, status store.RepoStatus) {
+	status.CheckedAt = store.Now()
+	if err := c.st.PutRepoStatus(row.ID, status); err != nil {
+		c.log.Error("persist repository status", "repo", row.ID, "err", err)
 	}
+}
 
+// readRepo inventories one repository. The status and the error it
+// returns are free of the repository's credentials.
+func (c *Collector) readRepo(ctx context.Context, row store.BackupRepo) (int, int, store.RepoStatus, error) {
+	repo := &backup.Repo{URI: row.URI}
+	fail := func(n, e int, err error) (int, int, store.RepoStatus, error) {
+		return n, e, store.RepoStatus{Error: repo.Reason(err)},
+			fmt.Errorf("repo %s: %s", repo.Scrub(row.URI), repo.Scrub(err.Error()))
+	}
+	runner, err := c.open(kindOf(row))
+	if err != nil {
+		return fail(0, 0, err)
+	}
+	opened, err := c.openRepo(row)
+	if err != nil {
+		return fail(0, 0, err)
+	}
+	repo = opened
 	began := time.Now()
 	snaps, err := runner.Snapshots(ctx, *repo)
 	if err != nil {
-		return 0, 0, err
+		return fail(0, 0, err)
 	}
+	n, e, err := c.collectRepo(ctx, runner, row, repo, began, snaps)
+	if err != nil {
+		return fail(n, e, err)
+	}
+	return n, e, store.RepoStatus{
+		OK: true, Snapshots: len(snaps),
+		Partial: kindOf(row) == backup.KindBorg && len(snaps) >= borg.History,
+	}, nil
+}
+
+func (c *Collector) collectRepo(ctx context.Context, runner backup.Lister, row store.BackupRepo, repo *backup.Repo, began time.Time, snaps []backup.Snapshot) (int, int, error) {
 	stats, statsErr := runner.Stats(ctx, *repo)
 	if statsErr != nil {
 		c.log.Warn("restic stats failed; continuing with snapshots only", "err", statsErr)

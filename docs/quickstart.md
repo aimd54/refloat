@@ -83,6 +83,8 @@ The first-run wizard walks through:
    address and password (stored age-encrypted, only ever handed to the
    tool's own process; see [backup tools](backup-tools.md)). The address
    of a local repository is its path inside the container.
+   Refloat reads the repository right away and shows how many snapshots
+   it holds, or why it cannot be read; **Try again** reads it once more.
 3. **Live inventory**: services synthesized from Compose projects.
 4. **Triage**: confirm which backup paths belong to which services, and
    reject a path proposed for the wrong one. Near-certain matches are

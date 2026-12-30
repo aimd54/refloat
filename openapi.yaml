@@ -266,8 +266,9 @@ paths:
       parameters:
         - { name: name, in: path, required: true, schema: { type: string } }
       responses:
-        "202": { description: Run triggered }
+        "202": { description: "Run triggered; asked for during a run, it follows that run" }
         "404": { description: Unknown collector }
+        "409": { description: The collector is disabled in its settings }
 
   /api/v1/settings:
     get:
@@ -281,7 +282,12 @@ paths:
       summary: Configured backup repositories (URIs masked, never secrets)
       responses:
         "200":
-          description: List of repositories
+          description: List of repositories, each with the outcome of its last read
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/BackupRepo" }
     post:
       summary: Add a backup repository; credentials are age-encrypted at rest
       requestBody:
@@ -307,8 +313,13 @@ paths:
                   description: Extra environment secrets (e.g. S3 credentials)
                   additionalProperties: { type: string }
       responses:
-        "201": { description: Created; an inventory run is triggered }
+        "201":
+          description: Created; an inventory run is triggered
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupRepo" }
         "400": { description: Invalid input }
+        "409": { description: A repository with this address is already in the list }
 
   /api/v1/repos/{id}:
     delete:
@@ -686,6 +697,30 @@ components:
         id: { type: string }
         username: { type: string }
         created_at: { type: string, format: date-time }
+    BackupRepo:
+      type: object
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [restic, borg, kopia] }
+        uri: { type: string }
+        display_uri: { type: string, description: The address with embedded credentials masked }
+        env_keys: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+        status:
+          type: object
+          required: [state]
+          properties:
+            state:
+              type: string
+              enum: [unchecked, pending, ok, failed]
+              description: >-
+                unchecked: never read. pending: a read is requested or under way
+                (POST /api/v1/collect/restic requests one for every repository).
+                ok, failed: the outcome of the last read, kept across restarts.
+            checked_at: { type: string, format: date-time }
+            error: { type: string, description: "What the backup tool said, without credentials; when failed" }
+            snapshots: { type: integer, description: "Snapshots found, possibly 0; when ok" }
+            partial: { type: boolean, description: Only the newest snapshots were listed and counted }
     Entity:
       type: object
       description: A graph node with stable logical identity and provenance-tracked lifecycle.

@@ -37,8 +37,8 @@ func ResolveBinary(configured string) (string, error) {
 	return backup.ResolveBinary("borg", "REFLOAT_BORG_BIN", configured)
 }
 
-// history caps how many recent archives Snapshots describes in detail.
-const history = 50
+// History caps how many recent archives Snapshots lists.
+const History = 50
 
 func (r *Runner) command(ctx context.Context, repo backup.Repo, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, r.Bin, append([]string{"--bypass-lock"}, args...)...)
@@ -66,7 +66,7 @@ func (r *Runner) run(ctx context.Context, repo backup.Repo, args ...string) ([]b
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("borg %s: %w: %s", args[0], err, backup.Tail(strings.TrimSpace(stderr.String()), 500))
+		return nil, backup.Failure(repo, "borg "+args[0], err, stderr.String())
 	}
 	return stdout.Bytes(), nil
 }
@@ -145,7 +145,7 @@ func archivePaths(cmdline []string) []string {
 }
 
 func (r *Runner) Snapshots(ctx context.Context, repo backup.Repo) ([]backup.Snapshot, error) {
-	out, err := r.run(ctx, repo, "info", "--json", "--last", fmt.Sprint(history), repo.URI)
+	out, err := r.run(ctx, repo, "info", "--json", "--last", fmt.Sprint(History), repo.URI)
 	if err != nil {
 		return nil, err
 	}

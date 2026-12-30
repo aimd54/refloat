@@ -4,6 +4,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -15,13 +16,50 @@ import (
 
 type repoResponse struct {
 	store.BackupRepo
-	DisplayURI string `json:"display_uri"`
+	DisplayURI string     `json:"display_uri"`
+	Status     repoStatus `json:"status"`
 }
 
-func toRepoResponse(r store.BackupRepo) repoResponse {
+// repoStatus tells whether a repository can be read. State is
+// "unchecked" before the first attempt, "pending" while one is awaited,
+// then "ok" or "failed".
+type repoStatus struct {
+	State     string `json:"state"`
+	CheckedAt string `json:"checked_at,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Snapshots *int   `json:"snapshots,omitempty"`
+	Partial   bool   `json:"partial,omitempty"`
+}
+
+// backupCollector inventories every repository, whatever its kind.
+const backupCollector = "restic"
+
+func (s *Server) toRepoResponse(r store.BackupRepo) (repoResponse, error) {
 	// URIs can embed credentials (rest:https://user:pw@host/); never
 	// echo them back unmasked.
-	return repoResponse{BackupRepo: r, DisplayURI: secret.SanitizeValue(r.URI)}
+	resp := repoResponse{BackupRepo: r, DisplayURI: secret.SanitizeValue(r.URI)}
+	last, err := s.st.RepoStatus(r.ID)
+	if err != nil {
+		return resp, err
+	}
+	if s.collect.Awaited(backupCollector, last.CheckedAt) {
+		resp.Status.State = "pending"
+		return resp, nil
+	}
+	// A run may have ended since the first read: its outcome is stored by
+	// now.
+	if last, err = s.st.RepoStatus(r.ID); err != nil {
+		return resp, err
+	}
+	switch {
+	case last.CheckedAt == "":
+		resp.Status.State = "unchecked"
+	case last.OK:
+		resp.Status = repoStatus{State: "ok", CheckedAt: last.CheckedAt, Snapshots: &last.Snapshots, Partial: last.Partial}
+	default:
+		resp.Status = repoStatus{State: "failed", CheckedAt: last.CheckedAt, Error: last.Error}
+	}
+	return resp, nil
 }
 
 func (s *Server) handleListRepos(w http.ResponseWriter, _ *http.Request) {
@@ -32,7 +70,12 @@ func (s *Server) handleListRepos(w http.ResponseWriter, _ *http.Request) {
 	}
 	out := make([]repoResponse, 0, len(repos))
 	for _, r := range repos {
-		out = append(out, toRepoResponse(r))
+		resp, err := s.toRepoResponse(r)
+		if err != nil {
+			s.internalErr(w, "read repo status", err)
+			return
+		}
+		out = append(out, resp)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -78,6 +121,11 @@ func (s *Server) handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 	}
 
 	repo, err := s.st.CreateBackupRepo(req.Kind, req.URI, envKeys)
+	if errors.Is(err, store.ErrRepoExists) {
+		writeErr(w, http.StatusConflict, "repo_exists",
+			"This repository is already in the list. To change its password, remove it in Settings and add it again.")
+		return
+	}
 	if err != nil {
 		s.internalErr(w, "create repo", err)
 		return
@@ -103,11 +151,15 @@ func (s *Server) handleCreateRepo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Kick off an inventory run so the wizard sees snapshots quickly. (The
-	// backup collector is named "restic" but inventories every kind.)
-	_ = s.collect.RunNow("restic")
+	// Kick off an inventory run so the wizard sees snapshots quickly.
+	_ = s.collect.RunNow(backupCollector)
 
-	writeJSON(w, http.StatusCreated, toRepoResponse(repo))
+	resp, err := s.toRepoResponse(repo)
+	if err != nil {
+		s.internalErr(w, "read repo status", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 func (s *Server) handleDeleteRepo(w http.ResponseWriter, r *http.Request) {

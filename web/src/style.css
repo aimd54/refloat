@@ -176,8 +176,9 @@ pre,
   padding: 4px 11px; line-height: 18px; cursor: pointer; text-decoration: none; white-space: nowrap;
   transition: background var(--rf-dur-fast), border-color var(--rf-dur-fast), color var(--rf-dur-fast);
 }
-.rf-btn:hover:not(:disabled) { background: var(--rf-raised); border-color: var(--rf-edge); }
-.rf-btn:disabled { opacity: 0.45; cursor: default; }
+.rf-btn:hover:not(:disabled, [aria-disabled="true"]) { background: var(--rf-raised); border-color: var(--rf-edge); }
+.rf-btn:disabled,
+.rf-btn[aria-disabled="true"] { opacity: 0.45; cursor: default; }
 .rf-btn-primary { background: var(--rf-accent); border-color: var(--rf-accent); color: var(--rf-on-accent); font-weight: 600; }
 .rf-btn-primary:hover:not(:disabled) {
   background: color-mix(in oklab, var(--rf-accent) 88%, var(--rf-text)); border-color: transparent;

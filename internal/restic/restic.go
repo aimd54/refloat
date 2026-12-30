@@ -76,17 +76,43 @@ func (r *Runner) commandRaw(ctx context.Context, repo Repo, args ...string) *exe
 	return cmd
 }
 
+// maxAttempts is how often restic may fail to reach a repository's
+// config file when listing snapshots, which takes about 20 seconds.
+// restic itself goes on for 15 minutes.
+const maxAttempts = 5
+
+// attempts collects restic's stderr and gives up on a repository that
+// stays out of reach.
+type attempts struct {
+	buf    bytes.Buffer
+	limit  int
+	giveUp func()
+}
+
+func (a *attempts) Write(p []byte) (int, error) {
+	n, err := a.buf.Write(p)
+	if a.limit > 0 && bytes.Count(a.buf.Bytes(), []byte("(<config/>)"+backup.Retrying)) >= a.limit {
+		a.giveUp()
+	}
+	return n, err
+}
+
 func (r *Runner) run(ctx context.Context, repo Repo, args ...string) ([]byte, error) {
+	return r.runAttempts(ctx, repo, 0, args...)
+}
+
+// runAttempts is run, given up after limit failed attempts to reach the
+// repository; 0 leaves that to restic.
+func (r *Runner) runAttempts(ctx context.Context, repo Repo, limit int, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	cmd := r.command(ctx, repo, args...)
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
+	stderr := attempts{limit: limit, giveUp: cancel}
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if len(msg) > 500 {
-			msg = msg[:500] + "…"
-		}
-		return nil, fmt.Errorf("restic %s: %w: %s", args[0], err, msg)
+		return nil, backup.Failure(repo, "restic "+args[0], err, stderr.buf.String())
 	}
 	return stdout.Bytes(), nil
 }
@@ -281,7 +307,7 @@ func (r *Runner) Version(ctx context.Context) (string, error) {
 }
 
 func (r *Runner) Snapshots(ctx context.Context, repo Repo) ([]Snapshot, error) {
-	out, err := r.run(ctx, repo, "snapshots")
+	out, err := r.runAttempts(ctx, repo, maxAttempts, "snapshots")
 	if err != nil {
 		return nil, err
 	}

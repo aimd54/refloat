@@ -24,6 +24,13 @@ Credentials for remote storage, such as `AWS_ACCESS_KEY_ID` and
 `BORG_RSH` for an ssh key, go in the repository's extra environment
 (`env` in `POST /api/v1/repos`). They are stored encrypted too.
 
+Refloat reads a new repository right away and shows the outcome beside
+it: the number of snapshots, or the error the tool gave, with
+credentials removed. An empty repository is not an error. **Try again**
+reads all the repositories once more; otherwise that happens every hour.
+To correct an address or a password, remove the repository in Settings
+and add it again.
+
 ## Local repositories
 
 A repository on the Docker host has to be mounted into the container, and

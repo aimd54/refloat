@@ -9,7 +9,7 @@ import { useQueryClient, type QueryClient } from "@tanstack/vue-query";
 // touches and vue-query refetches. One connection is shared by every
 // component that asks for it, and closed when the last one unmounts.
 export const invalidations: Record<string, string[][]> = {
-  "collector.finished": [["services"], ["collectors"], ["graph"], ["timeline"]],
+  "collector.finished": [["services"], ["collectors"], ["repos"], ["graph"], ["timeline"]],
   "mapping.updated": [["services"], ["triage"], ["timeline"]],
   "triage.decided": [["services"], ["triage"]],
   "service.updated": [["services"]],

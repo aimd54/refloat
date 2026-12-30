@@ -5,6 +5,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -131,7 +132,10 @@ func (s *Server) handleCollectors(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleCollectNow(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if err := s.collect.RunNow(name); err != nil {
+	if err := s.collect.RunNow(name); errors.Is(err, collect.ErrDisabled) {
+		writeErr(w, http.StatusConflict, "collector_disabled", err.Error())
+		return
+	} else if err != nil {
 		writeErr(w, http.StatusNotFound, "not_found", err.Error())
 		return
 	}

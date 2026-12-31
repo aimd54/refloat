@@ -109,6 +109,10 @@ type infoArchive struct {
 	} `json:"stats"`
 }
 
+// checkpointRe matches the names borg reserves for the checkpoints it saves
+// while an archive is being created.
+var checkpointRe = regexp.MustCompile(`\.checkpoint(\.\d+)?$`)
+
 // ParseInfo converts `borg info --json` over archives into snapshots.
 func ParseInfo(raw []byte) ([]backup.Snapshot, error) {
 	var out struct {
@@ -126,7 +130,8 @@ func ParseInfo(raw []byte) ([]backup.Snapshot, error) {
 		snaps = append(snaps, backup.Snapshot{
 			ID: a.Name, ShortID: short, Time: parseTime(a.Start),
 			Paths: archivePaths(a.CommandLine), Hostname: a.Hostname,
-			Summary: &backup.SnapshotSummary{TotalFilesProcessed: a.Stats.NFiles, TotalBytesProcessed: a.Stats.OriginalSize},
+			Unfinished: checkpointRe.MatchString(a.Name),
+			Summary:    &backup.SnapshotSummary{TotalFilesProcessed: a.Stats.NFiles, TotalBytesProcessed: a.Stats.OriginalSize},
 		})
 	}
 	return snaps, nil
@@ -185,8 +190,8 @@ func (r *Runner) Snapshots(ctx context.Context, repo backup.Repo) ([]backup.Snap
 }
 
 // olderPaths reads `borg list --json` with the command lines, oldest archive
-// first, and names the newest archive of each set of paths not in recent, up
-// to maxOlder.
+// first, and names the newest finished archive of each set of paths that
+// recent has no finished one of, up to maxOlder.
 func olderPaths(raw []byte, recent []backup.Snapshot) ([]string, error) {
 	var out struct {
 		Archives []infoArchive `json:"archives"`
@@ -197,10 +202,15 @@ func olderPaths(raw []byte, recent []backup.Snapshot) ([]string, error) {
 	key := func(paths []string) string { return strings.Join(slices.Sorted(slices.Values(paths)), "\x00") }
 	seen := map[string]bool{key(nil): true}
 	for _, s := range recent {
-		seen[key(s.Paths)] = true
+		if !s.Unfinished {
+			seen[key(s.Paths)] = true
+		}
 	}
 	var names []string
 	for _, a := range slices.Backward(out.Archives) {
+		if checkpointRe.MatchString(a.Name) {
+			continue
+		}
 		if k := key(archivePaths(a.CommandLine)); !seen[k] && len(names) < maxOlder {
 			seen[k] = true
 			names = append(names, a.Name)

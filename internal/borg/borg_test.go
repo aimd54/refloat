@@ -87,4 +87,16 @@ func TestOlderPaths(t *testing.T) {
 	if err != nil || strings.Join(got, " ") != "db-1 app-2" {
 		t.Errorf("olderPaths = %v, %v; want db-1 and app-2", got, err)
 	}
+
+	// An unfinished archive neither stands for a set of paths nor hides the
+	// finished one before it.
+	raw = []byte(`{"archives": [
+{"name": "app-1", "command_line": ["borg", "create", "repo::app-1", "/srv/app"]},
+{"name": "db-1", "command_line": ["borg", "create", "repo::db-1", "/srv/db"]},
+{"name": "db-2.checkpoint", "command_line": ["borg", "create", "repo::db-2", "/srv/db"]},
+{"name": "app-2.checkpoint.1", "command_line": ["borg", "create", "repo::app-2", "/srv/app"]}]}`)
+	got, err = olderPaths(raw, []backup.Snapshot{{ID: "app-2.checkpoint.1", Paths: []string{"/srv/app"}, Unfinished: true}})
+	if err != nil || strings.Join(got, " ") != "db-1 app-1" {
+		t.Errorf("olderPaths beside checkpoints = %v, %v; want db-1 and app-1", got, err)
+	}
 }

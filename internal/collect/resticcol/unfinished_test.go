@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/aimd54/refloat/internal/backup"
 	"github.com/aimd54/refloat/internal/backup/tools"
@@ -22,7 +23,7 @@ import (
 // TestUnfinishedBackup: what a tool saved of an interrupted backup is no
 // snapshot to restore from, and the repository's status tells about it.
 func TestUnfinishedBackup(t *testing.T) {
-	for _, kind := range []string{backup.KindKopia} {
+	for _, kind := range []string{backup.KindBorg, backup.KindKopia} {
 		t.Run(kind, func(t *testing.T) {
 			e := newStatusEnv(t)
 			tool := tools.New(e.st, e.dir)
@@ -53,7 +54,13 @@ func TestUnfinishedBackup(t *testing.T) {
 			}
 			unfinished := func() {
 				t.Helper()
-				run(append(snapshot[0], "--upload-limit-mb=1", "--parallel=1")...)
+				if kind == backup.KindKopia {
+					run(append(snapshot[0], "--upload-limit-mb=1", "--parallel=1")...)
+					return
+				}
+				// borg tells a checkpoint from an archive by its name alone.
+				run("create", uri+"::part", data)
+				run("rename", uri+"::part", "one.checkpoint")
 			}
 			for _, args := range create {
 				run(args...)
@@ -92,8 +99,15 @@ func TestUnfinishedBackup(t *testing.T) {
 			if at := check("only an unfinished backup", 0, 1); at != "" {
 				t.Errorf("newest snapshot at %s; want none", at)
 			}
+			if kind == backup.KindBorg {
+				time.Sleep(1100 * time.Millisecond)
+			}
 			run(snapshot[0]...)
 			full := check("a full backup", 1, 0)
+			if kind == backup.KindBorg {
+				run("delete", uri+"::one.checkpoint")
+				time.Sleep(1100 * time.Millisecond) // borg's archive times have one-second steps
+			}
 			write("c")
 			write("d")
 			unfinished()

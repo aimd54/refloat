@@ -491,8 +491,9 @@ func (e *Engine) gcOrphans(ctx context.Context) error {
 	}
 	var firstErr error
 	for _, profile := range e.Runners() {
-		runner, err := NewDockerRunner(profile.DockerHost)
+		runner, err := e.drillDockerFor(profile.Name)
 		if err != nil {
+			e.log.Warn("drill orphan GC failed for runner", "runner", profile.Name, "err", err)
 			if firstErr == nil {
 				firstErr = err
 			}

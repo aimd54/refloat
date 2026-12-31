@@ -4,8 +4,12 @@
 package drill
 
 import (
+	"cmp"
 	"context"
+	"os"
 	"testing"
+
+	"github.com/moby/moby/client"
 
 	"github.com/aimd54/refloat/internal/store"
 )
@@ -77,9 +81,9 @@ func TestL4ViaNamedRunner(t *testing.T) {
 	h := newL4Harness(t)
 	h.engine.SetProbes(l4ProbeLib(t, "> 0", "/drill-proof.html"))
 
-	// A profile whose host is empty targets the same local daemon.
+	// A profile with the address of the local daemon.
 	if err := h.st.PutSetting("drill.runners", map[string]any{
-		"profiles": []map[string]string{{"name": "box-local", "docker_host": ""}},
+		"profiles": []map[string]string{{"name": "box-local", "docker_host": cmp.Or(os.Getenv("DOCKER_HOST"), client.DefaultDockerHost)}},
 	}); err != nil {
 		t.Fatal(err)
 	}

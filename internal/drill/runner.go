@@ -3,7 +3,10 @@
 
 package drill
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // A drill targets a named runner: a drill-plane Docker engine connection.
 // The default runner is local; additional profiles (e.g. a second box
@@ -64,6 +67,9 @@ func (e *Engine) runnerHost(name string) (string, bool) {
 	return "", false
 }
 
+// errNoAddress stops a named runner from falling back to the local engine.
+var errNoAddress = errors.New("has no address: remove it in Settings and add it again with one")
+
 // ValidRunner reports whether a runner name can be selected for a drill.
 func (e *Engine) ValidRunner(name string) bool {
 	_, ok := e.runnerHost(name)
@@ -75,6 +81,9 @@ func (e *Engine) drillDockerFor(name string) (*DockerRunner, error) {
 	host, ok := e.runnerHost(name)
 	if !ok {
 		return nil, fmt.Errorf("unknown drill runner %q", name)
+	}
+	if host == "" && name != "" && name != LocalRunner {
+		return nil, fmt.Errorf("drill runner %q %w", name, errNoAddress)
 	}
 	if name == "" {
 		name = LocalRunner

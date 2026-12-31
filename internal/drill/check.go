@@ -79,6 +79,9 @@ func (e *Engine) checkRunner(ctx context.Context, name, host string) RunnerCheck
 		return failedCheck(ReasonSSH, "ssh:// addresses are not supported. Open an SSH tunnel to the drill proxy and use the tunnel's tcp:// address.")
 	}
 	r, err := e.drillDockerFor(name)
+	if errors.Is(err, errNoAddress) {
+		return failedCheck(ReasonAddress, "This runner has no address. Remove it and add it again with one.")
+	}
 	if err != nil {
 		if host == "" {
 			return failedCheck(ReasonAddress, "The Docker settings in Refloat's environment are not valid.")

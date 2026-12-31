@@ -33,7 +33,7 @@ func (r *DockerRunner) RemoveSandbox(ctx context.Context, base string) (int, err
 
 	containers, err := r.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: drillFilter()})
 	if err != nil {
-		return removed, err
+		return removed, r.explain(err)
 	}
 	for _, ct := range containers.Items {
 		if len(ct.Names) == 0 || !strings.HasPrefix(strings.TrimPrefix(ct.Names[0], "/"), prefix) {
@@ -47,7 +47,7 @@ func (r *DockerRunner) RemoveSandbox(ctx context.Context, base string) (int, err
 
 	nets, err := r.cli.NetworkList(ctx, client.NetworkListOptions{Filters: drillFilter()})
 	if err != nil {
-		return removed, err
+		return removed, r.explain(err)
 	}
 	for _, n := range nets.Items {
 		if !strings.HasPrefix(n.Name, prefix) {
@@ -61,7 +61,7 @@ func (r *DockerRunner) RemoveSandbox(ctx context.Context, base string) (int, err
 
 	vols, err := r.cli.VolumeList(ctx, client.VolumeListOptions{Filters: drillFilter()})
 	if err != nil {
-		return removed, err
+		return removed, r.explain(err)
 	}
 	for _, v := range vols.Items {
 		if !strings.HasPrefix(v.Name, prefix) {

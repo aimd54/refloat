@@ -65,5 +65,5 @@ func (e *Engine) RunSync(ctx context.Context, drillID, trigger string) (*store.D
 // Ping checks that the runner's Docker engine answers.
 func (r *DockerRunner) Ping(ctx context.Context) error {
 	_, err := r.cli.Ping(ctx, client.PingOptions{})
-	return err
+	return r.explain(err)
 }

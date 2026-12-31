@@ -193,8 +193,8 @@ the drill-plane note in [security-two-plane.md](security-two-plane.md).
 
 ### When the drill-box cannot be reached
 
-The drill fails with `start_failure` and `Cannot connect to the Docker
-daemon at tcp://172.25.0.1:12375`. If the connection breaks while a drill
+The drill fails with `start_failure`, `connection to runner "drill-box"
+failed` and the address it tried. If the connection breaks while a drill
 runs, that drill fails and its sandbox stays on the drill-box, with the
 restored data, until the drill runs again or
 [the orphan collection](drills.md#interrupted-drills) removes it.

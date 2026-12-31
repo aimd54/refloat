@@ -180,7 +180,7 @@ func (w *lineWriter) flush() {
 func (r *DockerRunner) scanLogs(ctx context.Context, containerID string, stdout, stderr func(string)) error {
 	rc, err := r.cli.ContainerLogs(ctx, containerID, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true})
 	if err != nil {
-		return err
+		return r.explain(err)
 	}
 	defer rc.Close()
 	return scanLogStream(rc, stdout, stderr)

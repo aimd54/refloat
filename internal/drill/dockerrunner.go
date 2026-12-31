@@ -21,6 +21,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/aimd54/refloat/internal/collect/dockercol"
+	"github.com/aimd54/refloat/internal/secret"
 )
 
 // The drill plane's hard safety rails (design doc, "The two-plane
@@ -39,7 +40,8 @@ const (
 // collector (drill.docker_host setting; same-socket is the documented
 // lower-isolation default).
 type DockerRunner struct {
-	cli *client.Client
+	cli  *client.Client
+	name string // the runner's name in the settings, if any
 }
 
 func NewDockerRunner(host string) (*DockerRunner, error) {
@@ -49,9 +51,13 @@ func NewDockerRunner(host string) (*DockerRunner, error) {
 	} else {
 		opts = append(opts, client.FromEnv)
 	}
+	return newDockerRunner(opts...)
+}
+
+func newDockerRunner(opts ...client.Opt) (*DockerRunner, error) {
 	cli, err := client.New(opts...)
 	if err != nil {
-		return nil, err
+		return nil, &dockerError{text: secret.SanitizeValue(err.Error()), err: err}
 	}
 	return &DockerRunner{cli: cli}, nil
 }
@@ -60,15 +66,11 @@ func NewDockerRunner(host string) (*DockerRunner, error) {
 // ca.pem, the only authority trusted for the server, and the client
 // certificate in cert.pem and key.pem; a missing file is an error.
 func NewDockerRunnerTLS(host, certDir string) (*DockerRunner, error) {
-	cli, err := client.New(
+	return newDockerRunner(
 		client.WithHost(host),
 		client.WithTLSClientConfig(filepath.Join(certDir, "ca.pem"), filepath.Join(certDir, "cert.pem"), filepath.Join(certDir, "key.pem")),
 		client.WithAPIVersionFromEnv(),
 	)
-	if err != nil {
-		return nil, err
-	}
-	return &DockerRunner{cli: cli}, nil
 }
 
 func (r *DockerRunner) Close() error { return r.cli.Close() }
@@ -99,7 +101,7 @@ func (r *DockerRunner) EnsureImage(ctx context.Context, ref string) error {
 	}
 	rc, err := r.cli.ImagePull(ctx, ref, client.ImagePullOptions{})
 	if err != nil {
-		return err
+		return r.explain(err)
 	}
 	defer rc.Close()
 	return rc.Wait(ctx)
@@ -119,7 +121,7 @@ func (r *DockerRunner) ImagePresent(ctx context.Context, ref string) bool {
 func (r *DockerRunner) ImageDefaults(ctx context.Context, ref string) (entrypoint, cmd []string, err error) {
 	res, err := r.cli.ImageInspect(ctx, ref)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, r.explain(err)
 	}
 	if res.Config == nil {
 		return nil, nil, nil
@@ -154,7 +156,7 @@ func (r *DockerRunner) CreateNetwork(ctx context.Context, name string) (string, 
 		Labels:   drillLabels(),
 	})
 	if err != nil {
-		return "", err
+		return "", r.explain(err)
 	}
 	return resp.ID, nil
 }
@@ -167,7 +169,7 @@ func (r *DockerRunner) NetworkGateways(ctx context.Context, name string) ([]neti
 	}
 	res, err := r.cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
 	if err != nil {
-		return nil, err
+		return nil, r.explain(err)
 	}
 	var gateways []netip.Addr
 	for _, cfg := range res.Network.IPAM.Config {
@@ -183,7 +185,7 @@ func (r *DockerRunner) CreateVolume(ctx context.Context, name string) error {
 		return err
 	}
 	_, err := r.cli.VolumeCreate(ctx, client.VolumeCreateOptions{Name: name, Labels: drillLabels()})
-	return err
+	return r.explain(err)
 }
 
 // VolumeMount attaches one drill volume inside a drill container.
@@ -269,7 +271,7 @@ func (r *DockerRunner) CreateContainer(ctx context.Context, spec ContainerSpec) 
 		Name:             spec.Name,
 	})
 	if err != nil {
-		return "", err
+		return "", r.explain(err)
 	}
 	return resp.ID, nil
 }
@@ -279,7 +281,7 @@ func (r *DockerRunner) CreateContainer(ctx context.Context, spec ContainerSpec) 
 func (r *DockerRunner) ContainerState(ctx context.Context, id string) (state, health string, err error) {
 	insp, err := r.cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
 	if err != nil {
-		return "", "", err
+		return "", "", r.explain(err)
 	}
 	if insp.Container.State == nil {
 		return "", "", fmt.Errorf("no state in inspect response")
@@ -311,12 +313,12 @@ func (r *DockerRunner) CopyTarTo(ctx context.Context, containerID, dest string, 
 		Content:         content,
 		CopyUIDGID:      true,
 	})
-	return err
+	return r.explain(err)
 }
 
 func (r *DockerRunner) StartContainer(ctx context.Context, id string) error {
 	_, err := r.cli.ContainerStart(ctx, id, client.ContainerStartOptions{})
-	return err
+	return r.explain(err)
 }
 
 // RestartContainer restarts one drill container. A database gets a minute
@@ -324,7 +326,7 @@ func (r *DockerRunner) StartContainer(ctx context.Context, id string) error {
 func (r *DockerRunner) RestartContainer(ctx context.Context, id string) error {
 	timeout := 60
 	_, err := r.cli.ContainerRestart(ctx, id, client.ContainerRestartOptions{Timeout: &timeout})
-	return err
+	return r.explain(err)
 }
 
 // Exec runs a command inside a drill container, optionally feeding
@@ -340,11 +342,11 @@ func (r *DockerRunner) ExecAs(ctx context.Context, containerID, user string, cmd
 		User: user, Cmd: cmd, Env: env, AttachStdout: true, AttachStderr: true, AttachStdin: stdin != nil,
 	})
 	if err != nil {
-		return "", -1, err
+		return "", -1, r.explain(err)
 	}
 	attach, err := r.cli.ExecAttach(ctx, execResp.ID, client.ExecAttachOptions{})
 	if err != nil {
-		return "", -1, err
+		return "", -1, r.explain(err)
 	}
 	defer attach.Close()
 
@@ -360,7 +362,7 @@ func (r *DockerRunner) ExecAs(ctx context.Context, containerID, user string, cmd
 	}
 	inspect, err := r.cli.ExecInspect(ctx, execResp.ID, client.ExecInspectOptions{})
 	if err != nil {
-		return buf.String(), -1, err
+		return buf.String(), -1, r.explain(err)
 	}
 	return buf.String(), inspect.ExitCode, nil
 }
@@ -384,7 +386,7 @@ func (r *DockerRunner) LogsTail(ctx context.Context, containerID string, lines s
 // and are removed by name.
 func (r *DockerRunner) RemoveContainer(ctx context.Context, id string) error {
 	_, err := r.cli.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
-	return err
+	return r.explain(err)
 }
 
 // RemoveNetwork removes one drill network by name.
@@ -393,7 +395,7 @@ func (r *DockerRunner) RemoveNetwork(ctx context.Context, name string) error {
 		return err
 	}
 	_, err := r.cli.NetworkRemove(ctx, name, client.NetworkRemoveOptions{})
-	return err
+	return r.explain(err)
 }
 
 // RemoveVolume removes one drill volume by name.
@@ -402,7 +404,7 @@ func (r *DockerRunner) RemoveVolume(ctx context.Context, name string) error {
 		return err
 	}
 	_, err := r.cli.VolumeRemove(ctx, name, client.VolumeRemoveOptions{Force: true})
-	return err
+	return r.explain(err)
 }
 
 // Teardown removes every drill-labeled object belonging to a run's
@@ -413,7 +415,7 @@ func (r *DockerRunner) RemoveDrillObjects(ctx context.Context, olderThan time.Du
 
 	containers, err := r.cli.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: drillFilter()})
 	if err != nil {
-		return 0, err
+		return 0, r.explain(err)
 	}
 	for _, ct := range containers.Items {
 		if olderThan > 0 && !createdBefore(ct.Labels, cutoff) {
@@ -426,7 +428,7 @@ func (r *DockerRunner) RemoveDrillObjects(ctx context.Context, olderThan time.Du
 
 	nets, err := r.cli.NetworkList(ctx, client.NetworkListOptions{Filters: drillFilter()})
 	if err != nil {
-		return removed, err
+		return removed, r.explain(err)
 	}
 	for _, n := range nets.Items {
 		if olderThan > 0 && !createdBefore(n.Labels, cutoff) {
@@ -439,7 +441,7 @@ func (r *DockerRunner) RemoveDrillObjects(ctx context.Context, olderThan time.Du
 
 	vols, err := r.cli.VolumeList(ctx, client.VolumeListOptions{Filters: drillFilter()})
 	if err != nil {
-		return removed, err
+		return removed, r.explain(err)
 	}
 	for _, v := range vols.Items {
 		if olderThan > 0 && !createdBefore(v.Labels, cutoff) {

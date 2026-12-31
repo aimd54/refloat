@@ -76,8 +76,19 @@ func (e *Engine) drillDockerFor(name string) (*DockerRunner, error) {
 	if !ok {
 		return nil, fmt.Errorf("unknown drill runner %q", name)
 	}
-	if e.localCertDir != "" && (name == "" || name == LocalRunner) {
-		return NewDockerRunnerTLS(host, e.localCertDir)
+	if name == "" {
+		name = LocalRunner
 	}
-	return NewDockerRunner(host)
+	var docker *DockerRunner
+	var err error
+	if e.localCertDir != "" && name == LocalRunner {
+		docker, err = NewDockerRunnerTLS(host, e.localCertDir)
+	} else {
+		docker, err = NewDockerRunner(host)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("runner %q: %w", name, err)
+	}
+	docker.name = name
+	return docker, nil
 }

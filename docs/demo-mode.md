@@ -56,5 +56,6 @@ finishes.
 - There is no sign-in: every request acts as a built-in demo user. Do not
   expose a demo to a network you do not trust.
 - Anything that would reach outside the simulation is refused: adding or
-  removing repositories, sending a test notification, storing tokens, and
-  setting up self-protection. No notifications are sent.
+  removing repositories, checking a drill runner, sending a test
+  notification, storing tokens, and setting up self-protection. No
+  notifications are sent.

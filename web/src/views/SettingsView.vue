@@ -11,6 +11,8 @@ import SectionCard from "../components/SectionCard.vue";
 import { repoKind, repoKinds, type RepoKind } from "../repoKinds";
 import { reposQuery } from "../repoStatus";
 import RepoStatus from "../components/RepoStatus.vue";
+import { runnerCheckQuery } from "../runnerStatus";
+import RunnerStatus from "../components/RunnerStatus.vue";
 import RpoCell from "../components/RpoCell.vue";
 import StatusPill from "../components/StatusPill.vue";
 import StateTag from "../components/StateTag.vue";
@@ -72,6 +74,9 @@ const runnerProfiles = ref<RunnerProfile[]>([]);
 const newRunnerName = ref("");
 const newRunnerHost = ref("");
 const runnerMsg = ref("");
+const localRunnerHost = computed(
+  () => (settings.value?.["drill.runner"] as { docker_host?: string } | undefined)?.docker_host ?? "",
+);
 
 watch(
   settings,
@@ -90,9 +95,10 @@ watch(
 );
 
 const saveRunners = useMutation({
-  mutationFn: () => api.putSetting("drill.runners", { profiles: runnerProfiles.value }),
-  onSuccess: () => {
+  mutationFn: (_added?: RunnerProfile) => api.putSetting("drill.runners", { profiles: runnerProfiles.value }),
+  onSuccess: (_data, added) => {
     runnerMsg.value = "";
+    if (added) void qc.prefetchQuery(runnerCheckQuery(added.name, added.docker_host));
     qc.invalidateQueries({ queryKey: ["settings"] });
     qc.invalidateQueries({ queryKey: ["drill-runners"] });
   },
@@ -106,14 +112,15 @@ function addRunner() {
     runnerMsg.value = "That runner name is already taken.";
     return;
   }
-  runnerProfiles.value = [...runnerProfiles.value, { name, docker_host: host }];
+  const added = { name, docker_host: host };
+  runnerProfiles.value = [...runnerProfiles.value, added];
   newRunnerName.value = "";
   newRunnerHost.value = "";
-  saveRunners.mutate();
+  saveRunners.mutate(added);
 }
 function removeRunner(name: string) {
   runnerProfiles.value = runnerProfiles.value.filter((p) => p.name !== name);
-  saveRunners.mutate();
+  saveRunners.mutate(undefined);
 }
 
 const saveMsg = ref("");
@@ -304,21 +311,27 @@ const inputCls =
 
       <SectionCard title="Drill runners (remote engines)">
         <ul class="space-y-2 mb-4">
-          <li class="flex items-center justify-between gap-2 text-muted">
-            <span><span class="font-medium text-ink">local</span> · this host's drill engine</span>
-            <span class="text-xs text-muted">default</span>
+          <li class="space-y-1">
+            <div class="flex items-center justify-between gap-2 text-muted">
+              <span><span class="font-medium text-ink">local</span> · this host's drill engine</span>
+              <span class="text-xs text-muted">default</span>
+            </div>
+            <RunnerStatus name="local" :host="localRunnerHost" />
           </li>
-          <li v-for="p in runnerProfiles" :key="p.name" class="flex items-center justify-between gap-2">
-            <span>
-              <span class="font-medium">{{ p.name }}</span>
-              <code class="ml-1 text-xs text-muted break-all">{{ p.docker_host }}</code>
-            </span>
-            <button
-              class="rf-btn rf-btn-danger rf-btn-sm shrink-0"
-              @click="removeRunner(p.name)"
-            >
-              Remove
-            </button>
+          <li v-for="p in runnerProfiles" :key="p.name" class="space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span>
+                <span class="font-medium">{{ p.name }}</span>
+                <code class="ml-1 text-xs text-muted break-all">{{ p.docker_host }}</code>
+              </span>
+              <button
+                class="rf-btn rf-btn-danger rf-btn-sm shrink-0"
+                @click="removeRunner(p.name)"
+              >
+                Remove
+              </button>
+            </div>
+            <RunnerStatus :name="p.name" :host="p.docker_host" />
           </li>
         </ul>
         <form class="space-y-3" @submit.prevent="addRunner()">

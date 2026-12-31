@@ -118,6 +118,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /api/v1/drills", s.handleListDrills)
 	mux.HandleFunc("GET /api/v1/drill-runners", s.handleListDrillRunners)
+	mux.HandleFunc("POST /api/v1/drill-runners/{name}/check", s.handleCheckDrillRunner)
 	mux.HandleFunc("POST /api/v1/drills", s.handleCreateDrill)
 	mux.HandleFunc("PATCH /api/v1/drills/{id}", s.handleUpdateDrill)
 	mux.HandleFunc("DELETE /api/v1/drills/{id}", s.handleDeleteDrill)

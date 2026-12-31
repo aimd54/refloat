@@ -468,6 +468,25 @@ paths:
       responses:
         "200": { description: "{ runners: [name, …] }: names only; hosts may carry credentials" }
 
+  /api/v1/drill-runners/{name}/check:
+    post:
+      summary: Try a configured runner and tell whether a drill can use it
+      description: >-
+        Contacts the runner's stored address for at most 8 seconds and creates
+        nothing on its engine: each call names an object that does not exist.
+        Creating containers, networks and volumes, copying files and pulling
+        images are not tested. The outcome is not stored.
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string }, description: "A name from GET /api/v1/drill-runners, \"local\" included" }
+      responses:
+        "200":
+          description: The outcome, also when the runner cannot be used
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunnerCheck" }
+        "403": { description: Refused in demo mode }
+        "404": { description: No runner has this name }
+
   /api/v1/drills/{id}:
     patch:
       summary: Update schedule, budgets, window, or enabled state
@@ -697,6 +716,31 @@ components:
         id: { type: string }
         username: { type: string }
         created_at: { type: string, format: date-time }
+    RunnerCheck:
+      type: object
+      required: [state, checked_at]
+      properties:
+        state:
+          type: string
+          enum: [ok, limited, failed]
+          description: "limited: drills run, but the proxy refuses the logs, so they record less"
+        reason:
+          type: string
+          enum: [bad_address, unreachable, timeout, closed, tls, ssh, engine_down, not_docker, incompatible, refused]
+          description: Set unless ok
+        error: { type: string, description: "What is wrong and what to do; never quotes the address or the remote side" }
+        refused:
+          type: array
+          items: { type: string, enum: [PING, CONTAINERS, IMAGES, NETWORKS, VOLUMES, EXEC, POST, ALLOW_ARCHIVE, ALLOW_LOGS] }
+          description: Socket proxy settings that are off; when reason is refused
+        engine:
+          type: object
+          description: Absent when no engine answered or the proxy hides its version
+          properties:
+            version: { type: string }
+            os: { type: string }
+            arch: { type: string }
+        checked_at: { type: string, format: date-time }
     BackupRepo:
       type: object
       properties:

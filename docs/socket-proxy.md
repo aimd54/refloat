@@ -173,9 +173,24 @@ documentation address), with `tcp://192.0.2.50:2375` as the Docker host.
 Without WireGuard, restored data then crosses the segment in clear.
 
 The runner now appears in the Drill Center's "Schedule a drill" form, for
-manual and scheduled runs. Settings does not test the address: press
-**Run now** once. The default local runner keeps using the `drill.runner`
-`docker_host`.
+manual and scheduled runs. The default local runner keeps using the
+`drill.runner` `docker_host`.
+
+### Checking a runner
+
+Settings checks a runner when you add it, and again with the button beside
+it. A runner that is off is saved all the same. The check shows the
+version and the architecture of the engine, or which of these it met:
+
+- the address cannot be reached, does not answer within 8 seconds, or
+  closes the connection, as a tunnel does when nothing runs at its far end;
+- the port expects TLS or is an SSH server;
+- the proxy refuses calls that a drill needs, with the settings to turn on;
+- the proxy answers but its engine does not, or no Docker engine is there.
+
+It creates nothing on the engine: every call names an object that does not
+exist. So it does not test creating containers, networks and volumes,
+copying files, or pulling images. Press **Run now** on a drill for that.
 
 The backup tool still runs on the Refloat host and streams restores to
 the remote engine over the Docker API, so

@@ -15,8 +15,9 @@ func (s *Server) EnableDemo(userID string) { s.demoUser = userID }
 const demoMessage = "not available in the demo: it would reach outside the simulated lab"
 
 // demoBlocked lists what the demo refuses: adding or removing real
-// repositories, sending a test notification, storing tokens, and setting
-// up self-protection on a directory that is thrown away on exit.
+// repositories, checking a drill runner, sending a test notification,
+// storing tokens, and setting up self-protection on a directory that is
+// thrown away on exit.
 // Everything else works on the simulation. (The demo wires no notifier,
 // so a saved ntfy target is never sent to.)
 func demoBlocked(r *http.Request) (string, bool) {
@@ -31,7 +32,7 @@ func demoBlocked(r *http.Request) (string, bool) {
 		"/api/v1/self-drill":
 		return demoMessage, true
 	}
-	if strings.HasPrefix(r.URL.Path, "/api/v1/repos/") {
+	if strings.HasPrefix(r.URL.Path, "/api/v1/repos/") || strings.HasPrefix(r.URL.Path, "/api/v1/drill-runners/") {
 		return demoMessage, true
 	}
 	return "", false

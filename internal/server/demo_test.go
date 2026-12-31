@@ -19,6 +19,8 @@ func TestDemoBlocksWhatLeavesTheSimulation(t *testing.T) {
 		{"POST", "/api/v1/notifications/test", true},
 		{"PUT", "/api/v1/metrics/token", true},
 		{"POST", "/api/v1/self-drill", true},
+		{"GET", "/api/v1/drill-runners", false},
+		{"POST", "/api/v1/drill-runners/local/check", true},
 		{"POST", "/api/v1/drills/abc/run", false},
 		{"POST", "/api/v1/triage/abc", false},
 		{"PUT", "/api/v1/settings/runbook.lab", false},

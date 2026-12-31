@@ -115,6 +115,8 @@ things.
 
    Then, in **Settings**, under "Drill runners (remote engines)", add a
    runner named `sandbox` with the Docker host `tcp://drill-proxy:2375`.
+   Refloat checks it right away and shows the engine that answers, or what
+   to correct.
    What this proxy allows: [drill plane](socket-proxy.md#drill-plane-optional-opt-in).
 3. **Schedule the drills.** In the **Drill Center**, under "Schedule a drill",
    choose the service, level L4 and the runner `sandbox`. An empty

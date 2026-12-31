@@ -166,6 +166,16 @@ export interface RepoStatus {
   unfinished?: number;
 }
 
+/** Whether a drill can use a runner: the outcome of trying its address. */
+export interface RunnerCheck {
+  /** limited: drills run, but record less. */
+  state: "ok" | "limited" | "failed";
+  /** What is wrong and what to do. */
+  error?: string;
+  engine?: { version: string; os: string; arch: string };
+  checked_at: string;
+}
+
 /** How to show a repository's address: masked, never with credentials. */
 export function repoAddress(r: BackupRepo): string {
   return r.display_uri ?? r.uri;
@@ -346,6 +356,7 @@ export const api = {
 
   drills: () => get<Drill[]>("/api/v1/drills"),
   drillRunners: () => get<{ runners: string[] }>("/api/v1/drill-runners"),
+  checkRunner: (name: string) => post<RunnerCheck>(`/api/v1/drill-runners/${encodeURIComponent(name)}/check`),
   createDrill: (body: { service_id: string; level: number; schedule?: string; runner?: string }) =>
     post<Drill>("/api/v1/drills", body),
   updateDrill: (id: string, body: { schedule?: string; enabled?: boolean; runner?: string }) =>

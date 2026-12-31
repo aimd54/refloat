@@ -12,6 +12,7 @@ import { repoKind, repoKinds, type RepoKind } from "../repoKinds";
 import { reposQuery } from "../repoStatus";
 import RepoStatus from "../components/RepoStatus.vue";
 import { useRunnerList } from "../runnerList";
+import { tokenDeletedNote, tokenHint } from "../ntfyToken";
 import RunnerStatus from "../components/RunnerStatus.vue";
 import RpoCell from "../components/RpoCell.vue";
 import StatusPill from "../components/StatusPill.vue";
@@ -53,6 +54,10 @@ const dropRepo = useMutation({
 const lab = reactive({ name: "" });
 const ntfy = reactive({ url: "", topic: "" });
 const ntfyToken = ref("");
+const ntfyTokenNote = ref("");
+const ntfyTokenHint = computed(() =>
+  tokenHint((settings.value?.["notify.ntfy"] as { url?: string } | undefined)?.url ?? "", ntfy.url),
+);
 const emergency = reactive({
   system_overview: "",
   password_manager_location: "",
@@ -97,7 +102,8 @@ const saveMsg = ref("");
 const saveSettings = useMutation({
   mutationFn: async () => {
     await api.putSetting("runbook.lab", lab);
-    await api.putSetting("notify.ntfy", ntfy);
+    const saved = await api.putSetting("notify.ntfy", ntfy);
+    if (saved.token_deleted) ntfyTokenNote.value = tokenDeletedNote;
     await api.putSetting("emergency.facts", emergency);
     await api.putSetting("rpo.policy", rpoPolicy);
     await api.putSetting("retention.policy", retention);
@@ -105,6 +111,7 @@ const saveSettings = useMutation({
     if (ntfyToken.value.trim() !== "") {
       await api.putNtfyToken(ntfyToken.value.trim());
       ntfyToken.value = "";
+      ntfyTokenNote.value = "";
     }
     if (metricsToken.value.trim() !== "") {
       await api.putMetricsToken(metricsToken.value.trim());
@@ -337,9 +344,10 @@ const inputCls =
           </div>
           <div>
             <label for="n-token" class="block text-xs text-muted mb-1">
-              Access token <span class="text-muted">(optional; stored encrypted; blank keeps the current one)</span>
+              Access token <span class="text-muted">({{ ntfyTokenHint }})</span>
             </label>
             <input id="n-token" v-model="ntfyToken" type="password" autocomplete="off" :class="inputCls" />
+            <p v-if="ntfyTokenNote" role="status" class="rf-msg-late m-0 mt-1">{{ ntfyTokenNote }}</p>
           </div>
           <div class="flex items-center gap-3">
             <button type="button" class="rf-btn" @click="testNtfy.mutate()">

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -54,6 +55,20 @@ func followSameServer(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
 	return nil
+}
+
+// ServerOrigin returns the scheme, host and port of an ntfy server URL, or
+// "" when it has none.
+func ServerOrigin(serverURL string) string {
+	u, err := url.Parse(serverURL)
+	if err != nil || !secret.ClearServer(serverURL) || u.Host == "" {
+		return ""
+	}
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
 }
 
 // sendNtfy publishes one message: POST <url>/<topic> with the body as

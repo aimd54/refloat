@@ -284,3 +284,14 @@ func validHTTPServer(addr string) bool {
 	return err == nil && len(addr) <= maxServerURL && secret.ClearServer(addr) &&
 		(u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != ""
 }
+
+// ntfyServerChanged reports whether a stored access token belongs to
+// another server than the one in the new value.
+func ntfyServerChanged(stored, value json.RawMessage) bool {
+	from, to := readStored[notify.NtfyConfig](stored).URL, readStored[notify.NtfyConfig](value).URL
+	if from == "" || from == to {
+		return false
+	}
+	origin := notify.ServerOrigin(from)
+	return origin == "" || origin != notify.ServerOrigin(to)
+}

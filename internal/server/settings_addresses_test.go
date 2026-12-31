@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/aimd54/refloat/internal/drill"
+	"github.com/aimd54/refloat/internal/notify"
 )
 
 type settingsEnv struct {
@@ -368,6 +369,40 @@ func TestUnknownSettings(t *testing.T) {
 		_, kept := after[key]
 		if want := key != "notify.ntfy.token" && key != "metrics.scrape.token"; kept != want {
 			t.Errorf("%s kept: %v", key, kept)
+		}
+	}
+}
+
+func TestNtfyTokenStaysWithItsServer(t *testing.T) {
+	const first = `{"url":"https://bob:hunter2@h","topic":"t"}`
+	for _, c := range []struct {
+		name, stored, in string
+		kept             bool
+	}{
+		{"same", first, `{"url":"https://bob:[REDACTED]@h","topic":"other"}`, true},
+		{"path and password", first, `{"url":"https://eve:pw@H:443/base","topic":"t"}`, true},
+		{"host", first, `{"url":"https://other","topic":"t"}`, false},
+		{"scheme", first, `{"url":"http://h","topic":"t"}`, false},
+		{"port", first, `{"url":"https://h:8443","topic":"t"}`, false},
+		{"removed", first, `{"url":"","topic":"t"}`, false},
+		{"unclear before", `{"url":"https://h/x@y","topic":"t"}`, `{"url":"https://h","topic":"t"}`, false},
+		{"none before", `{}`, first, true},
+		{"refused", first, `{"url":"ftp://other","topic":"t"}`, true},
+	} {
+		e := newSettingsEnv(t)
+		e.store("notify.ntfy", c.stored)
+		if err := e.srv.st.PutSecret(notify.TokenSecretKey, []byte("sealed")); err != nil {
+			t.Fatal(err)
+		}
+		code, body := e.put("notify.ntfy", c.in)
+		_, kept, err := e.srv.st.Secret(notify.TokenSecretKey)
+		if err != nil || kept != c.kept || strings.Contains(body, `"token_deleted":true`) == c.kept || (code == http.StatusOK) != (c.name != "refused") {
+			t.Errorf("%s: token kept %v, %v; status %d %s", c.name, kept, err, code, body)
+		}
+		if _, ok, _ := e.srv.st.Secret(notify.TokenSecretKey); !ok {
+			if code, body := e.put("notify.ntfy", first); code != http.StatusOK || strings.Contains(body, `"token_deleted":true`) {
+				t.Errorf("%s: without a token: status %d %s", c.name, code, body)
+			}
 		}
 	}
 }

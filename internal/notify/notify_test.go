@@ -333,3 +333,18 @@ func TestRedirects(t *testing.T) {
 		})
 	}
 }
+
+func TestServerOrigin(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://NTFY.internal/base":       "https://ntfy.internal:443",
+		"http://bob:pw@ntfy.internal:8080": "http://ntfy.internal:8080",
+		"http://[::1]":                     "http://[::1]:80",
+		"https://bob:12/pw@ntfy.internal":  "",
+		"ntfy.internal":                    "",
+		"":                                 "",
+	} {
+		if got := ServerOrigin(in); got != want {
+			t.Errorf("ServerOrigin(%q) = %q; want %q", in, got, want)
+		}
+	}
+}

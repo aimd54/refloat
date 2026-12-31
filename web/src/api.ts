@@ -395,7 +395,7 @@ export const api = {
   deleteMetricsToken: () => del("/api/v1/metrics/token"),
 
   settings: () => get<Record<string, unknown>>("/api/v1/settings"),
-  putSetting: (key: string, value: unknown) => put(`/api/v1/settings/${key}`, value),
+  putSetting: (key: string, value: unknown) => put<{ status: string; token_deleted?: boolean }>(`/api/v1/settings/${key}`, value),
 
   graph: (params?: string) => get<GraphPayload>(`/api/v1/graph${params ?? ""}`),
   impact: (id: string) => get<Impact>(`/api/v1/impact/${id}`),

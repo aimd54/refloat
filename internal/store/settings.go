@@ -52,6 +52,31 @@ func (s *Store) PutSettingRaw(key string, raw json.RawMessage) error {
 	return err
 }
 
+// PutSettingDropSecret stores a setting and deletes a secret that must not
+// be used with the new value, both or neither. It reports whether there
+// was such a secret.
+func (s *Store) PutSettingDropSecret(key string, raw json.RawMessage, secretKey string) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`DELETE FROM settings_secrets WHERE key = ?`, secretKey)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO settings (key, value) VALUES (?,?)
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, string(raw)); err != nil {
+		return false, err
+	}
+	return n > 0, tx.Commit()
+}
+
 // SettingsByPrefix returns all settings whose key starts with prefix.
 func (s *Store) SettingsByPrefix(prefix string) (map[string]json.RawMessage, error) {
 	rows, err := s.db.Query(`SELECT key, value FROM settings WHERE key LIKE ? ESCAPE '\'`,

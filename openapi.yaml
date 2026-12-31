@@ -568,7 +568,8 @@ paths:
         {"profiles": [{"name", "docker_host"}]}, with at most 50 runners and
         unique names of at most 64 characters, "local" excepted. Runners
         that are stored already are accepted as they are. notify.ntfy takes
-        an http or https URL.
+        an http or https URL. The ntfy access token is deleted when the
+        scheme, host or port of that URL changes; token_deleted then says so.
       parameters:
         - name: key
           in: path
@@ -584,6 +585,14 @@ paths:
       responses:
         "200":
           description: Stored
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string }
+                  token_deleted: { type: boolean, description: "notify.ntfy only: the access token of the previous server was deleted" }
         "400": { description: The value is not valid; the message never quotes it }
         "403": { description: Not a key of GET /api/v1/settings }
 

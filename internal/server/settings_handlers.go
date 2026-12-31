@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/aimd54/refloat/internal/notify"
 	"github.com/aimd54/refloat/internal/secret"
 )
 
@@ -74,12 +75,20 @@ func (s *Server) handlePutSetting(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.st.PutSettingRaw(key, value); err != nil {
+	answer := map[string]any{"status": "ok"}
+	var err error
+	if key == "notify.ntfy" && ntfyServerChanged(stored, value) {
+		// The access token belongs to the previous server.
+		answer["token_deleted"], err = s.st.PutSettingDropSecret(key, value, notify.TokenSecretKey)
+	} else {
+		err = s.st.PutSettingRaw(key, value)
+	}
+	if err != nil {
 		s.internalErr(w, "write setting", err)
 		return
 	}
 	s.bus.Publish("settings.changed", map[string]string{"key": key})
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, answer)
 }
 
 // DeleteStrayTokens removes the settings that hold a token or a password in

@@ -5,14 +5,17 @@ package drill
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aimd54/refloat/internal/backup"
 	"github.com/aimd54/refloat/internal/backup/tools"
+	"github.com/aimd54/refloat/internal/restic"
 )
 
 const repoPassword = "correct-repo-password"
@@ -106,6 +109,8 @@ func TestL1UnreadableFileIsNotDamage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := harnessFor(t, tc.kind)
+			// kopia goes on trying to list a folder it may not read.
+			h.engine.listTimeout = 3 * time.Second
 			file := tc.file
 			if file == "data pack" {
 				file = resticDataPack(t, h)
@@ -278,6 +283,111 @@ func TestL1KopiaReadsTheRepositoryNotItsCache(t *testing.T) {
 				t.Errorf("the check left its cache behind: %v, %v", left, err)
 			}
 		})
+	}
+}
+
+func TestL1WithoutTheMappedSnapshot(t *testing.T) {
+	for _, kind := range backup.Kinds {
+		for _, others := range []int{0, 1} {
+			t.Run(fmt.Sprintf("%s, %d other snapshots", kind, others), func(t *testing.T) {
+				h := kindHarness(t, kind)
+				if others > 0 {
+					other := filepath.Join(h.dir, "lab", "other")
+					if err := os.MkdirAll(other, 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(other, "file"), []byte("another app"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+					h.backUp(t, kind, other)
+				}
+				mapped := filepath.Join(h.dir, "lab", "appdata")
+				switch kind {
+				case backup.KindRestic:
+					h.writer(t, kind, "forget", "--unsafe-allow-remove-all", "--path", mapped, "--prune")
+				case backup.KindBorg:
+					h.remove(t, kind, "app")
+				case backup.KindKopia:
+					h.writer(t, kind, "snapshot", "delete", "--all-snapshots-for-source", mapped, "--delete")
+				}
+				run := h.runDrill(t, 1)
+				if run.Status != "failed" || run.FailureKind != FailSnapshotMissing {
+					t.Fatalf("L1 = %s/%s; want failed/%s (%s)", run.Status, run.FailureKind, FailSnapshotMissing, run.Summary)
+				}
+				if want := fmt.Sprintf("no snapshot of %s among the %d it lists", mapped, others); !strings.Contains(run.Summary, want) {
+					t.Errorf("summary lacks %q: %s", want, run.Summary)
+				}
+			})
+		}
+	}
+}
+
+func TestL1SaysWhatItVerified(t *testing.T) {
+	for kind, want := range map[string]struct{ note, opened, files string }{
+		backup.KindRestic: {"restic checked 1 snapshot, file contents not read", `opened (\d+) packs`, "data/*/*"},
+		backup.KindBorg:   {"borg checked 1 archive and read all stored data", "", ""},
+		// Ten files and their directory.
+		backup.KindKopia: {"kopia checked 11 objects, file contents not read", `opened (\d+) files`, "[a-z]*/*/*.f"},
+	} {
+		t.Run(kind, func(t *testing.T) {
+			h := kindHarness(t, kind)
+			run := h.runDrill(t, 1)
+			if run.Status != "passed" || !strings.HasSuffix(run.Summary, "; "+want.note) {
+				t.Errorf("L1 = %s: %q; want a pass that ends with %q", run.Status, run.Summary, want.note)
+			}
+			var m struct {
+				Note string `json:"evidence_note"`
+			}
+			if err := json.Unmarshal(run.Metrics, &m); err != nil || m.Note != want.note {
+				t.Errorf("evidence_note = %q, %v; want %q", m.Note, err, want.note)
+			}
+			transcript := transcriptOf(t, run)
+			if s := "newest snapshot of " + filepath.Join(h.dir, "lab", "appdata"); !strings.Contains(transcript, s) {
+				t.Errorf("transcript lacks %q", s)
+			}
+			if want.opened == "" {
+				return
+			}
+			stored, err := filepath.Glob(filepath.Join(h.dir, "repo", want.files))
+			if err != nil {
+				t.Fatal(err)
+			}
+			top, err := filepath.Glob(filepath.Join(h.dir, "repo", "*.f"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := regexp.MustCompile(want.opened).FindStringSubmatch(transcript)
+			if n := len(stored) + len(top); n == 0 || got == nil || got[1] != fmt.Sprint(n) {
+				t.Errorf("transcript says %v; want %d files opened", got, n)
+			}
+		})
+	}
+}
+
+// A restic whose check exits 0 with an output of its own.
+func TestL1NeedsACheckThatWentThroughSomething(t *testing.T) {
+	bin, err := restic.ResolveBinary("")
+	if err != nil {
+		t.Skipf("restic unavailable: %v", err)
+	}
+	for _, tc := range []struct{ output, status, kind, summary string }{
+		{"[0:00] 0 snapshots", "failed", FailIntegrity, "went through 0 snapshots, though the repository lists 1"},
+		{"no errors were found", "passed", "", "an unknown number of snapshots"},
+	} {
+		h := newHarness(t, repoPassword, nil)
+		wrapper := filepath.Join(h.dir, "restic-wrapper")
+		script := fmt.Sprintf("#!/bin/sh\n[ \"$2\" = check ] && echo '%s' && exit 0\nexec '%s' \"$@\"\n", tc.output, bin)
+		if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.st.PutSetting("collector.restic", map[string]string{"path": wrapper}); err != nil {
+			t.Fatal(err)
+		}
+		h.engine.SetTools(tools.New(h.st, h.dir))
+		run := h.runDrill(t, 1)
+		if run.Status != tc.status || run.FailureKind != tc.kind || !strings.Contains(run.Summary, tc.summary) {
+			t.Errorf("check says %q: L1 = %s/%s %q; want %s/%s with %q", tc.output, run.Status, run.FailureKind, run.Summary, tc.status, tc.kind, tc.summary)
+		}
 	}
 }
 

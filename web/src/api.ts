@@ -204,7 +204,7 @@ export interface DrillRun {
   summary?: string;
 }
 
-// evidenceNote says what a passed L4 run rests on ("open port only: ..."),
+// evidenceNote says what a passed L1 or L4 run rests on ("open port only: ..."),
 // or "" for other runs.
 export function evidenceNote(run: DrillRun): string {
   const note = run.metrics?.evidence_note;

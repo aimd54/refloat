@@ -9,7 +9,7 @@ and record evidence.
 | Level | Name | What actually happens | Default cadence |
 |---|---|---|---|
 | L0 | Config resurrection | The service's compose file is reconstructed from the observed graph (digest-pinned images, `${VAR}` placeholders for secrets). `docker compose config` then validates it where Refloat finds a docker CLI; the container image has none, and the transcript says so | daily |
-| L1 | Repo integrity | The tool's own check against the mapped repository: `restic check`, `borg check` or `kopia snapshot verify` | daily |
+| L1 | Repo integrity | The tool's own check against the mapped repository: `restic check`, `borg check` or `kopia snapshot verify`. The repository must also list a snapshot of every mapped path | daily |
 | L2 | Sample restore | N random files + the newest file restore to scratch, checked against the repository (`restic restore --verify`, `borg extract`, `kopia restore`); measured throughput extrapolates a full-restore estimate | weekly |
 | L3 | Data-store restore | The newest PostgreSQL dump found in the mapped snapshot streams into a disposable `postgres:16` sandbox; schema and probe-spec SQL checks must pass | weekly |
 | L4 | Full resurrection | The whole stack is rebuilt from observations, every mapped mount's data restored into fresh `rf-drill-` volumes, the containers booted in dependency order on an egress-denied network, a mapped database dump streamed into the stack's own database, then the probe spec's HTTP/TCP/SQL checks run against the live result | monthly |
@@ -18,6 +18,17 @@ L3 finds the failure mode that makes backups worthless quietly: a cron
 job that has been dumping errors, or truncated dumps that restore zero
 tables. A dump that "restores" but contains no data **fails** the drill
 (`probe_failure`).
+
+An L1 pass says what it rests on: `L1 passed in 3s; restic checked 12
+snapshots, file contents not read`. Of the three tools only borg reads the
+stored data during a check; [what L1 reads](backup-tools.md#what-l1-reads)
+has the details. The transcript names the newest snapshot of each mapped
+path and when it was taken. The drill fails with `snapshot_missing` when a
+mapped path has no snapshot, even if the tool finds nothing wrong: an empty
+repository, or one that lost the records of its snapshots, passes the tool's
+check. For borg, the snapshot has to be among the 50 most recent archives of
+the repository. A lost snapshot that leaves older ones behind cannot be told from a
+pruned one, so look at the date, or at the measured RPO.
 
 L2, L3 and L4 first read the snapshot list of every repository the
 service is mapped to, so a backup finished just before the drill is the
@@ -165,7 +176,8 @@ them. A login that the app first attempts after the checks is not seen.
 A passed L4 names the evidence behind it, in its summary (`L4 passed in
 45s; HTTP answer only: web (port 3000)`), in the Drill Center, in the
 runbook, in the output of `refloat rehearse` and in the metrics
-`evidence_level`, `evidence_note` and `evidence_checks`:
+`evidence_level`, `evidence_note` and `evidence_checks` (an L1 pass sets
+only `evidence_note`):
 
 | Level | What was checked |
 |---|---|

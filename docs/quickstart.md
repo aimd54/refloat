@@ -131,7 +131,8 @@ says [what to fix](drills.md#what-a-run-produces).
 ## 5. Let the drills run (ongoing)
 
 - **L0** rebuilds a service's compose file from the graph.
-- **L1** runs the backup tool's own check against your repository.
+- **L1** runs the backup tool's own check against your repository, which
+  must hold a snapshot of the service's data.
 - **L2** restores real sampled files to scratch, verifies them and
   extrapolates a full-restore time.
 - **L3** restores your newest PostgreSQL dump into a disposable,

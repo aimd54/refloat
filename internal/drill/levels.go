@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -81,6 +82,10 @@ func (e *Engine) runL0(ctx context.Context, rc *runContext) error {
 
 // --- L1: repository integrity ------------------------------------------
 
+// runL1 has each mapped repository checked by its tool. The check of a
+// repository that lost its records, or that never had any, finds nothing
+// wrong, so a pass also takes a listed snapshot of every mapped path and a
+// check that went through something.
 func (e *Engine) runL1(ctx context.Context, rc *runContext) error {
 	repos, err := e.mappedRepos(rc.service.ID)
 	if err != nil {
@@ -89,6 +94,11 @@ func (e *Engine) runL1(ctx context.Context, rc *runContext) error {
 	if len(repos) == 0 {
 		return failf(FailSnapshotMissing, "service %s has no confirmed backup mapping", rc.service.Name)
 	}
+	subjects, err := e.confirmedSubjects(rc.service.ID)
+	if err != nil {
+		return failf(FailInternal, "resolve mappings: %v", err)
+	}
+	var notes []string
 	for _, row := range repos {
 		runner, err := e.toolFor(row)
 		if err != nil {
@@ -98,28 +108,74 @@ func (e *Engine) runL1(ctx context.Context, rc *runContext) error {
 		if err != nil {
 			return failf(FailRepoUnreachable, "credentials for %s: %v", row.ID, err)
 		}
+		// Listed before the check, which then covers every snapshot listed.
+		// The check explains a repository that cannot be read better than
+		// the list does, so a failed list is reported after it.
+		snaps, listErr := e.listSnapshots(ctx, rc, row, runner, *repo)
+
 		res, err := runner.Check(ctx, *repo)
 		rc.evidence.Step("check", kindName(row)+" check on repo "+row.ID, repo.Scrub(res.Output), err)
 		if err != nil {
-			if ctx.Err() != nil {
-				return failf(FailBudget, "budget exceeded during check")
-			}
-			// Read as printed: a password can be a word of the message.
-			out := truncate(res.Output, maxStepOutput)
-			if lost := lostData(out); lost != "" {
-				return failf(FailIntegrity, "repo %s failed integrity check: %v: %s", row.ID, err, truncate(repo.Scrub(lost), 500))
-			}
-			if problem := accessProblem(row.URI, out); problem != "" {
-				return failf(FailRepoUnreachable, "repo %s: %s", row.ID, repo.Scrub(problem))
-			}
-			if unreachable(out) {
-				return failf(FailRepoUnreachable, "repo %s unreachable: %v", row.ID, err)
-			}
-			return failf(FailIntegrity, "repo %s failed integrity check: %v", row.ID, err)
+			return checkFailure(ctx, row, repo, res.Output, err)
 		}
+		if listErr != nil {
+			return listErr
+		}
+		for _, subj := range subjects {
+			if subj.RepoID != row.ID {
+				continue
+			}
+			newest := newestCovering(snaps, subj.Path)
+			if newest == nil {
+				return failf(FailSnapshotMissing, "repo %s passed its check but holds no snapshot of %s among the %d it lists: "+
+					"none was made, or they were removed, or the files that record them are lost", row.ID, subj.Path, len(snaps))
+			}
+			rc.evidence.Step("snapshots", fmt.Sprintf("newest snapshot of %s: %s, taken %s", subj.Path, newest.ID, newest.Time.UTC().Format(time.RFC3339)), "", nil)
+		}
+		if res.Verified == 0 {
+			return failf(FailIntegrity, "%s check on repo %s went through 0 %s, though the repository lists %d snapshots",
+				kindName(row), row.ID, res.Units, len(snaps))
+		}
+		notes = append(notes, checkNote(kindName(row), res))
 	}
 	rc.metrics["repos_checked"] = len(repos)
+	rc.metrics["evidence_note"] = strings.Join(notes, "; ")
 	return nil
+}
+
+// checkNote says what a passed check went through and whether it read the
+// stored file contents.
+func checkNote(kind string, res backup.CheckResult) string {
+	count := fmt.Sprintf("%d %s", res.Verified, res.Units)
+	switch res.Verified {
+	case -1:
+		count = "an unknown number of " + res.Units
+	case 1:
+		count = strings.TrimSuffix(count, "s")
+	}
+	if res.DataRead {
+		return fmt.Sprintf("%s checked %s and read all stored data", kind, count)
+	}
+	return fmt.Sprintf("%s checked %s, file contents not read", kind, count)
+}
+
+// checkFailure classifies a failed check by what the tool printed.
+func checkFailure(ctx context.Context, row store.BackupRepo, repo *backup.Repo, out string, err error) error {
+	if ctx.Err() != nil {
+		return failf(FailBudget, "budget exceeded during check")
+	}
+	// Read as printed: a password can be a word of the message.
+	out = truncate(out, maxStepOutput)
+	if lost := lostData(out); lost != "" {
+		return failf(FailIntegrity, "repo %s failed integrity check: %v: %s", row.ID, err, truncate(repo.Scrub(lost), 500))
+	}
+	if problem := accessProblem(row.URI, out); problem != "" {
+		return failf(FailRepoUnreachable, "repo %s: %s", row.ID, repo.Scrub(problem))
+	}
+	if unreachable(out) {
+		return failf(FailRepoUnreachable, "repo %s unreachable: %v", row.ID, err)
+	}
+	return failf(FailIntegrity, "repo %s failed integrity check: %v", row.ID, err)
 }
 
 // --- L2: verified sample restore ---------------------------------------
@@ -338,14 +394,7 @@ func (e *Engine) newestCoveringSnapshot(subj mapping.Subject) (string, int64, ti
 		if err := json.Unmarshal(snap.Attrs, &attrs); err != nil {
 			continue
 		}
-		covers := false
-		for _, p := range attrs.Paths {
-			if p == subj.Path || strings.HasPrefix(subj.Path, p+"/") || strings.HasPrefix(p, subj.Path+"/") {
-				covers = true
-				break
-			}
-		}
-		if !covers {
+		if !covers(attrs.Paths, subj.Path) {
 			continue
 		}
 		t, err := time.Parse(time.RFC3339, attrs.Time)
@@ -360,6 +409,24 @@ func (e *Engine) newestCoveringSnapshot(subj mapping.Subject) (string, int64, ti
 		return "", 0, time.Time{}, fmt.Errorf("no covering snapshot")
 	}
 	return bestID, bestBytes, bestTime, nil
+}
+
+// covers reports whether a snapshot of paths holds path, or a part of it.
+func covers(paths []string, path string) bool {
+	return slices.ContainsFunc(paths, func(p string) bool {
+		return p == path || strings.HasPrefix(path, p+"/") || strings.HasPrefix(p, path+"/")
+	})
+}
+
+// newestCovering returns the newest of snaps that covers path, or nil.
+func newestCovering(snaps []backup.Snapshot, path string) *backup.Snapshot {
+	var newest *backup.Snapshot
+	for i, s := range snaps {
+		if covers(s.Paths, path) && (newest == nil || s.Time.After(newest.Time)) {
+			newest = &snaps[i]
+		}
+	}
+	return newest
 }
 
 // kindName names a repository's tool in transcripts.

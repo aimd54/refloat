@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/aimd54/refloat/internal/backup"
 	"github.com/aimd54/refloat/internal/collect/resticcol"
 	"github.com/aimd54/refloat/internal/graph"
 	"github.com/aimd54/refloat/internal/mapping"
@@ -72,6 +73,24 @@ func (e *Engine) refreshSnapshots(ctx context.Context, rc *runContext) error {
 		}
 	}
 	return nil
+}
+
+// listSnapshots reads a repository's snapshot list from the tool itself, for
+// a check that needs the list and not the graph.
+func (e *Engine) listSnapshots(ctx context.Context, rc *runContext, row store.BackupRepo, tool backup.Tool, repo backup.Repo) ([]backup.Snapshot, error) {
+	listCtx, cancel := context.WithTimeout(ctx, e.listTimeout)
+	defer cancel()
+	snaps, err := tool.Snapshots(listCtx, repo)
+	rc.evidence.Step("snapshots", fmt.Sprintf("list the snapshots of %s repo %s", kindName(row), row.ID), fmt.Sprintf("%d snapshots", len(snaps)), err)
+	switch {
+	case err == nil:
+		return snaps, nil
+	case ctx.Err() != nil:
+		return nil, failf(FailBudget, "budget exceeded while listing the snapshots of repo %s", row.ID)
+	case listCtx.Err() != nil:
+		return nil, failf(FailRepoUnreachable, "repo %s did not list its snapshots within %s", row.ID, e.listTimeout)
+	}
+	return nil, failf(listFailure(err), "list the snapshots of repo %s: %v", row.ID, err)
 }
 
 // chooseSnapshot picks the newest snapshot covering subj, names it in the

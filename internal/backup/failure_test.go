@@ -107,6 +107,7 @@ func TestFailureHoldsNoPartOfAnAddressPassword(t *testing.T) {
 		{"short first part", "rest:http://bob:qz/second@host/x", refused("bob:qz/second", "qz"), []string{"qz", "second"}},
 		{"no user", "rest:http://:first/second@host/x", refused(":first/second", "first"), []string{"first", "second"}},
 		{"at sign", "rest:http://bob:first@second/third@host/x", "dial tcp: lookup second: no such host (first)", []string{"first", "second"}},
+		{"e-mail user", "rest:http://bob@example.com:first/second@host/x", `parse: invalid port ":first" after host, second`, []string{"first", "second"}},
 		{"decoded", "rest:http://bob:first%2Fsec%40nd@host/x", "refused: first/sec@nd", []string{"first", "sec@nd"}},
 		{"JSON", "rest:http://bob:first<&>second@host/x", `{"error":"refused first\u003c\u0026\u003esecond"}`, []string{"first", "second"}},
 	} {
@@ -134,6 +135,7 @@ func TestScrubKeepsOrdinaryText(t *testing.T) {
 	for _, uri := range []string{
 		"rest:http://bob:a/to/on@host/x",
 		"rest:http://host:8000/backups@laptop/x",
+		"rest:http://bob@host:8000/backups@laptop/x",
 		"ssh://borg@host:8000/./backups@laptop",
 		"sftp:bob@host:/backups",
 	} {

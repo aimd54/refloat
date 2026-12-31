@@ -30,12 +30,16 @@ var redactionSubstrings = []string{
 }
 
 var (
-	// urlUserRe matches an address up to the colon after its user, which
-	// may be empty.
-	urlUserRe = regexp.MustCompile(`://(?:[^/\s:@\[][^/\s:@]*)?:`)
+	// urlUserRe matches an address in a text up to the colon after its
+	// user, which may be empty or an e-mail address.
+	urlUserRe = regexp.MustCompile("://(?:[^/\\s:@\\[][^/\\s:@]*(?:@[^/\\s:@\\[?#\"'`<>,;&]*)*)?:")
+	// addrUserRe is urlUserRe for a string that is one address.
+	addrUserRe = regexp.MustCompile(`://(?:[^/\s:@\[][^/\s:@]*(?:@[^/\s:@\[?#]*)*)?:`)
 	// urlPortRe matches a port and what ends it. An @ further on belongs
 	// to the path or the query.
 	urlPortRe = regexp.MustCompile(`^\d{1,5}[/?#]`)
+	// quotedPortRe matches the port of an address in quotes.
+	quotedPortRe = regexp.MustCompile("^\\d{1,5}[\"'`<>]")
 )
 
 // IsSensitiveName reports whether an environment-variable, label, or
@@ -61,8 +65,13 @@ func SanitizeValue(value string) string {
 			out.WriteString(value)
 			return out.String()
 		}
+		head := value[loc[0]:loc[1]]
 		out.WriteString(value[:loc[1]])
 		value = value[loc[1]:]
+		// After user@host, a number is a port.
+		if strings.Contains(head, "@") && quotedPortRe.MatchString(value) {
+			continue
+		}
 		if n := passwordLen(value); n > 0 {
 			out.WriteString(Redacted)
 			value = value[n:]
@@ -97,12 +106,26 @@ func passwordLen(text string) int {
 // MaskAddress masks the password in a string that is one address, up to
 // its last @ whatever stands before it.
 func MaskAddress(addr string) string {
-	loc := urlUserRe.FindStringIndex(addr)
-	at := strings.LastIndex(addr, "@")
-	if loc == nil || at <= loc[1] || urlPortRe.MatchString(addr[loc[1]:]) {
+	start, end := addressPassword(addr)
+	if start == end {
 		return addr
 	}
-	return addr[:loc[1]] + Redacted + addr[at:]
+	return addr[:start] + Redacted + addr[end:]
+}
+
+// AddressPassword returns the password that MaskAddress masks.
+func AddressPassword(addr string) string {
+	start, end := addressPassword(addr)
+	return addr[start:end]
+}
+
+func addressPassword(addr string) (start, end int) {
+	loc := addrUserRe.FindStringIndex(addr)
+	at := strings.LastIndex(addr, "@")
+	if loc == nil || at <= loc[1] || urlPortRe.MatchString(addr[loc[1]:]) {
+		return 0, 0
+	}
+	return loc[1], at
 }
 
 // sensitiveWord matches a name containing one of the patterns.

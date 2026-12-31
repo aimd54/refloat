@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -60,7 +59,7 @@ func (r Repo) Scrub(text string) string {
 	var pairs []string
 	// Go names what follows the host's colon as the port, up to the first
 	// separator, however short.
-	if head := uriPassword(r.URI); head != "" && !portPrefix.MatchString(head) {
+	if head := secret.AddressPassword(r.URI); head != "" {
 		head = head[:strings.IndexAny(head+"/", "/?#")]
 		pairs = append(pairs, `":`+quoted(head)+`" after host`, `":`+secret.Redacted+`" after host`)
 	}
@@ -100,16 +99,14 @@ func (r Repo) Secrets() []string {
 	for _, v := range r.Env {
 		addValue(minSecretPart, v)
 	}
-	pw := uriPassword(r.URI)
+	pw := secret.AddressPassword(r.URI)
 	addValue(0, pw)
-	if !portPrefix.MatchString(pw) {
-		// A URL ends its credentials at the first of / ? #, and some
-		// tools at the first @.
-		addValue(minSecretPart, pw[:strings.IndexAny(pw+"/", "/?#")])
-		addValue(minSecretPart, pw[:strings.Index(pw+"@", "@")])
-		for _, part := range strings.FieldsFunc(pw, func(c rune) bool { return strings.ContainsRune("/?#@", c) }) {
-			addValue(minSecretPart, part)
-		}
+	// A URL ends its credentials at the first of / ? #, and some tools at
+	// the first @.
+	addValue(minSecretPart, pw[:strings.IndexAny(pw+"/", "/?#")])
+	addValue(minSecretPart, pw[:strings.Index(pw+"@", "@")])
+	for _, part := range strings.FieldsFunc(pw, func(c rune) bool { return strings.ContainsRune("/?#@", c) }) {
+		addValue(minSecretPart, part)
 	}
 	sort.SliceStable(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
 	return forms
@@ -128,28 +125,6 @@ func jsonEscaped(v string) string {
 		return ""
 	}
 	return string(raw[1 : len(raw)-1])
-}
-
-// portPrefix matches what follows the colon of host:port/path, which is no
-// password even when the path holds an @.
-var portPrefix = regexp.MustCompile(`^\d{1,5}[/?#]`)
-
-// uriPassword returns the password of scheme://user:password@host, up to
-// the last @, since a password may hold one that was not encoded.
-func uriPassword(uri string) string {
-	_, rest, ok := strings.Cut(uri, "://")
-	if !ok {
-		return ""
-	}
-	at := strings.LastIndex(rest, "@")
-	if at < 0 {
-		return ""
-	}
-	user, pw, _ := strings.Cut(rest[:at], ":")
-	if strings.ContainsAny(user, "/@") {
-		return ""
-	}
-	return pw
 }
 
 // Retrying marks the line restic writes before each new attempt.

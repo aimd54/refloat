@@ -42,7 +42,7 @@ type Runner struct {
 
 	mu        sync.Mutex
 	connected map[string]bool
-	roots     map[string]root // by snapshot root object
+	roots     map[string]root // by snapshot ID
 }
 
 var _ backup.Tool = (*Runner)(nil)
@@ -242,8 +242,8 @@ type entry struct {
 
 // root is what a snapshot recorded of the path it backed up.
 type root struct {
+	obj   string
 	path  string
-	time  time.Time
 	entry entry
 }
 
@@ -265,15 +265,15 @@ type manifest struct {
 	Tags map[string]string `json:"tags"`
 }
 
-// ParseSnapshots converts `kopia snapshot list --json --all`. A
-// snapshot's ID is its root object, which every other command takes.
+// ParseSnapshots converts `kopia snapshot list --json --all`. A snapshot's
+// ID is that of its manifest: snapshots with the same contents share their
+// root object.
 func ParseSnapshots(raw []byte) ([]backup.Snapshot, error) {
 	snaps, _, err := parseSnapshots(raw)
 	return snaps, err
 }
 
-// parseSnapshots returns the snapshots and their roots. Snapshots with the
-// same contents share a root object, whose newest entry is kept.
+// parseSnapshots returns the snapshots, and their roots by snapshot ID.
 func parseSnapshots(raw []byte) ([]backup.Snapshot, map[string]root, error) {
 	var ms []manifest
 	if err := json.Unmarshal(raw, &ms); err != nil {
@@ -285,9 +285,7 @@ func parseSnapshots(raw []byte) ([]backup.Snapshot, map[string]root, error) {
 		if m.RootEntry.Obj == "" {
 			continue
 		}
-		if cur, ok := roots[m.RootEntry.Obj]; !ok || m.StartTime.After(cur.time) {
-			roots[m.RootEntry.Obj] = root{path: m.Source.Path, time: m.StartTime, entry: m.RootEntry.entry}
-		}
+		roots[m.ID] = root{obj: m.RootEntry.Obj, path: m.Source.Path, entry: m.RootEntry.entry}
 		short := m.ID
 		if len(short) > 8 {
 			short = short[:8]
@@ -299,7 +297,7 @@ func parseSnapshots(raw []byte) ([]backup.Snapshot, map[string]root, error) {
 			}
 		}
 		snaps = append(snaps, backup.Snapshot{
-			ID: m.RootEntry.Obj, ShortID: short, Time: m.StartTime,
+			ID: m.ID, ShortID: short, Time: m.StartTime,
 			Paths: []string{m.Source.Path}, Hostname: m.Source.Host, Tags: tags,
 			Summary: &backup.SnapshotSummary{TotalFilesProcessed: m.RootEntry.Summ.Files, TotalBytesProcessed: m.RootEntry.Summ.Size},
 		})
@@ -417,33 +415,38 @@ func (r *Runner) root(ctx context.Context, repo backup.Repo, snapshotID string) 
 	found, ok = r.roots[snapshotID]
 	r.mu.Unlock()
 	if !ok {
-		return root{}, fmt.Errorf("kopia: no snapshot with root %s", snapshotID)
+		return root{}, fmt.Errorf("kopia: no snapshot %s", snapshotID)
 	}
 	return found, nil
 }
 
-// object names a path inside a snapshot as kopia takes it: root/rel.
+// object names a path inside a snapshot by its root object, as root/rel.
+// Every kopia command that reads files takes this form; `kopia show` takes
+// no snapshot ID.
 func (r *Runner) object(ctx context.Context, repo backup.Repo, snapshotID, p string) (string, error) {
 	top, err := r.root(ctx, repo, snapshotID)
 	if err != nil {
 		return "", err
 	}
 	if p == top.path {
-		return snapshotID, nil
+		return top.obj, nil
 	}
 	rel, ok := strings.CutPrefix(p, strings.TrimSuffix(top.path, "/")+"/")
 	if !ok {
 		return "", fmt.Errorf("kopia: %s is outside snapshot %s of %s", p, snapshotID, top.path)
 	}
-	return snapshotID + "/" + rel, nil
+	return top.obj + "/" + rel, nil
 }
 
 // stat reads the entry of obj, as object names it: the snapshot's own for
 // its root, else the one in the parent directory.
 func (r *Runner) stat(ctx context.Context, repo backup.Repo, snapshotID, obj string) (entry, error) {
-	if obj == snapshotID {
-		top, err := r.root(ctx, repo, snapshotID)
-		return top.entry, err
+	top, err := r.root(ctx, repo, snapshotID)
+	if err != nil {
+		return entry{}, err
+	}
+	if obj == top.obj {
+		return top.entry, nil
 	}
 	parent, name := path.Split(path.Clean(obj))
 	out, err := r.run(ctx, repo, "show", strings.TrimSuffix(parent, "/"))
@@ -495,7 +498,7 @@ func (r *Runner) Ls(ctx context.Context, repo backup.Repo, snapshotID string, li
 	if err != nil {
 		return nil, err
 	}
-	out, err := r.run(ctx, repo, "ls", "-l", "-r", snapshotID)
+	out, err := r.run(ctx, repo, "ls", "-l", "-r", top.obj)
 	if err != nil {
 		return nil, err
 	}

@@ -23,7 +23,7 @@ import (
 const failingTool = `#!/bin/sh
 case "$*" in
 *"repository connect"*) exit 0 ;;
-*"snapshot list"*) echo '[{"id":"m1","source":{"host":"h","path":"/data"},"startTime":"2026-01-02T03:04:05Z","rootEntry":{"name":"data","type":"d","obj":"k1"}}]'; exit 0 ;;
+*"snapshot list"*) echo '[{"id":"k1","source":{"host":"h","path":"/data"},"startTime":"2026-01-02T03:04:05Z","rootEntry":{"name":"data","type":"d","obj":"o1"}}]'; exit 0 ;;
 *"list --json-lines"*"::k1 data"*) echo '{"type":"d","path":"data"}'; exit 0 ;;
 esac
 echo "cannot open http://bob:first/second@host/x with the-passphrase" >&2

@@ -59,7 +59,7 @@ func TestParseSnapshotsContract(t *testing.T) {
 		t.Fatalf("ParseSnapshots = %v, %v", snaps, err)
 	}
 	s := snaps[0]
-	if s.ID != "k9a0a65d98734bf892e9db6ed58e93a88" || s.ShortID != "90a31c3e" || s.Paths[0] != "/srv/photos/library" {
+	if s.ID != "90a31c3e0f6286749409daec1aa9cf2b" || s.ShortID != "90a31c3e" || s.Paths[0] != "/srv/photos/library" {
 		t.Errorf("snapshot = %+v", s)
 	}
 	if len(s.Tags) != 1 || s.Tags[0] != "photos" || s.Summary.TotalBytesProcessed != 20045 {
@@ -113,14 +113,14 @@ func (w *writer) run(args ...string) []byte {
 	return stdout.Bytes()
 }
 
-// snapshot returns the root object of a new snapshot of src.
-func (w *writer) snapshot(src string) string {
+// snapshot makes a snapshot of src and returns its manifest.
+func (w *writer) snapshot(src string) manifest {
 	w.t.Helper()
 	var m manifest
 	if err := json.Unmarshal(w.run("snapshot", "create", src, "--json"), &m); err != nil {
 		w.t.Fatal(err)
 	}
-	return m.RootEntry.Obj
+	return m
 }
 
 func (w *writer) runner() *Runner {
@@ -128,12 +128,12 @@ func (w *writer) runner() *Runner {
 }
 
 // reown snapshots src as if its entries had the attributes in attrs, by
-// name, and returns the root object. It goes through the placeholders of a
+// name, and returns the manifest. It goes through the placeholders of a
 // shallow restore, which kopia snapshots as the entries they describe, so
 // it can record any owner without the right to chown.
-func (w *writer) reown(src string, attrs map[string]map[string]any) string {
+func (w *writer) reown(src string, attrs map[string]map[string]any) manifest {
 	w.t.Helper()
-	obj := w.snapshot(src)
+	obj := w.snapshot(src).RootEntry.Obj
 	if err := os.RemoveAll(src); err != nil {
 		w.t.Fatal(err)
 	}
@@ -234,11 +234,11 @@ func TestDumpKeepsOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := owner(33, 34, "020000775") // setgid, as an fs.FileMode
-	dir["obj"] = data
+	dir["obj"] = data.RootEntry.Obj
 	id := w.reown(src, map[string]map[string]any{
 		"data": dir, "closed": owner(0, 0, "0"), "with space": owner(101, 102, "0640"),
 		"new\nline": owner(3000000000, 3000000001, "0644"), "setuid": owner(12, 13, "040000755"),
-	})
+	}).ID
 
 	me := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
 	p := src[1:] + "/"
@@ -286,7 +286,7 @@ func TestSnapshotsSeesANewSnapshot(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(src, "a.txt"), fmt.Appendf(nil, "version %d", i), 0o644); err != nil {
 					t.Fatal(err)
 				}
-				id := w.snapshot(src)
+				id := w.snapshot(src).ID
 				snaps, err := r.Snapshots(context.Background(), w.repo)
 				if err != nil {
 					t.Fatal(err)
@@ -310,7 +310,7 @@ func TestDumpDirOutcome(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, "big"), big, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	id := w.snapshot(src)
+	id := w.snapshot(src).ID
 	open := func() (io.ReadCloser, func() error) {
 		t.Helper()
 		stream, wait, err := w.runner().DumpStream(t.Context(), w.repo, id, src)
@@ -400,7 +400,7 @@ func TestTwoRepositories(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(src, "name.txt"), []byte{byte('a' + i)}, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		want[w] = w.snapshot(src)
+		want[w] = w.snapshot(src).ID
 	}
 	config := filepath.Join(first.dir, "refloat")
 	shared := filepath.Join(config, "cache")
@@ -448,6 +448,71 @@ func TestDropS3Keys(t *testing.T) {
 	for _, kept := range []string{`"bucket":"lab"`, `"endpoint":"s3.internal"`, `"maxCacheSize":1000000`, `"readonly":true`} {
 		if !strings.Contains(string(raw), kept) {
 			t.Errorf("the configuration lost %s: %s", kept, raw)
+		}
+	}
+}
+
+// TestSnapshotsWithTheSameContents: snapshots that share a root object keep
+// their own ID, time and source, and each one is read back as itself.
+func TestSnapshotsWithTheSameContents(t *testing.T) {
+	w := newWriter(t)
+	app, other := filepath.Join(w.dir, "srv", "app"), filepath.Join(w.dir, "srv", "other")
+	when := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	take := func(src, content string) manifest {
+		t.Helper()
+		if err := os.MkdirAll(src, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(src, "a.txt")
+		if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(file, when, when); err != nil {
+			t.Fatal(err)
+		}
+		return w.snapshot(src)
+	}
+	contents := []string{"A", "longer", "A", "A"}
+	made := []manifest{take(app, "A"), take(app, "longer"), take(app, "A"), take(other, "A")}
+	for _, i := range []int{2, 3} {
+		if made[i].RootEntry.Obj != made[0].RootEntry.Obj {
+			t.Fatalf("snapshot %d has root %s, want that of snapshot 0, %s", i, made[i].RootEntry.Obj, made[0].RootEntry.Obj)
+		}
+	}
+
+	r := w.runner()
+	snaps, err := r.Snapshots(t.Context(), w.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]backup.Snapshot{}
+	for _, s := range snaps {
+		byID[s.ID] = s
+	}
+	if len(byID) != len(made) {
+		t.Errorf("%d snapshots have %d distinct IDs", len(made), len(byID))
+	}
+	for i, m := range made {
+		s := byID[m.ID]
+		if !s.Time.Equal(m.StartTime) || !slices.Equal(s.Paths, []string{m.Source.Path}) {
+			t.Errorf("snapshot %d = %+v; want the time %s and the path %s", i, s, m.StartTime, m.Source.Path)
+			continue
+		}
+		file := m.Source.Path + "/a.txt"
+		if head, err := r.DumpHead(t.Context(), w.repo, m.ID, file, 10); err != nil || string(head) != contents[i] {
+			t.Errorf("snapshot %d: dump of %s = %q, %v; want %q", i, file, head, err, contents[i])
+		}
+		if tar := dumpTar(t, r, w.repo, m.ID, m.Source.Path); !strings.HasSuffix(tar[file[1:]], " "+contents[i]) {
+			t.Errorf("snapshot %d: dump of the directory = %q; want %s with %q", i, tar, file, contents[i])
+		}
+		if ls, err := r.Ls(t.Context(), w.repo, m.ID, 10); err != nil || len(ls) != 1 || ls[0].Path != file {
+			t.Errorf("snapshot %d: Ls = %+v, %v; want %s", i, ls, err, file)
+		}
+		target := t.TempDir()
+		if _, err := r.Restore(t.Context(), w.repo, m.ID, []string{file}, target); err != nil {
+			t.Errorf("snapshot %d: Restore: %v", i, err)
+		} else if got, err := os.ReadFile(filepath.Join(target, file)); err != nil || string(got) != contents[i] {
+			t.Errorf("snapshot %d: restored %q, %v; want %q", i, got, err, contents[i])
 		}
 	}
 }

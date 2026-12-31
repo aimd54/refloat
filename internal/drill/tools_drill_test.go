@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aimd54/refloat/internal/backup"
 	"github.com/aimd54/refloat/internal/backup/tools"
@@ -181,5 +182,90 @@ func TestBorgAndKopiaWrongPasswordIsRepoUnreachable(t *testing.T) {
 				t.Fatal("failure summary leaks the password")
 			}
 		})
+	}
+}
+
+// TestKopiaDrillAfterContentsReturn: a source backed up with contents A, B,
+// then A again is drilled from its last snapshot, whose root object is that
+// of the first. The list on record names a snapshot by its root object, as
+// versions up to 0.1.1 did.
+func TestKopiaDrillAfterContentsReturn(t *testing.T) {
+	h := newToolHarness(t, backup.KindKopia, "correct-repo-password")
+	bin, err := kopia.ResolveBinary("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := filepath.Join(h.dir, "lab", "appdata")
+	var last struct {
+		ID        string    `json:"id"`
+		StartTime time.Time `json:"startTime"`
+		RootEntry struct {
+			Obj string `json:"obj"`
+		} `json:"rootEntry"`
+	}
+	take := func() string {
+		t.Helper()
+		// Snapshot times are kept to the second.
+		time.Sleep(1100 * time.Millisecond)
+		cmd := exec.Command(bin, "--config-file="+filepath.Join(h.dir, "writer.config"), "snapshot", "create", data, "--json")
+		cmd.Env = append(os.Environ(), "KOPIA_PASSWORD=correct-repo-password", "KOPIA_CHECK_FOR_UPDATES=false",
+			"KOPIA_LOG_DIR="+filepath.Join(h.dir, "klogs"))
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(out, &last); err != nil {
+			t.Fatal(err)
+		}
+		return last.RootEntry.Obj
+	}
+	extra := filepath.Join(data, "only-in-b.bin")
+	rootA := take()
+	if err := os.WriteFile(extra, []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rootB := take()
+	if err := os.Remove(extra); err != nil {
+		t.Fatal(err)
+	}
+	if again := take(); again != rootA || rootA == rootB {
+		t.Fatalf("roots = %s, %s, %s; want the first and the last equal", rootA, rootB, again)
+	}
+
+	row, err := h.st.BackupRepoByID(h.repoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldKey := resticcol.NaturalKey(*row) + "@" + rootB
+	if _, err := h.g.UpsertNode(store.Now(), graph.KindBackupSnapshot, oldKey, "kopia:"+h.repoID, map[string]any{
+		"time": last.StartTime.Add(time.Hour).Format(time.RFC3339), "paths": []string{data},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	run := h.runDrill(t, 2)
+	if run.Status != "passed" {
+		t.Fatalf("L2 = %s (%s): %s", run.Status, run.FailureKind, run.Summary)
+	}
+	transcript, err := ReadBundleFile(run.EvidencePath, "transcript.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := last.StartTime.UTC().Format(time.RFC3339)
+	if want := fmt.Sprintf("newest snapshot of %s: %s, taken %s", data, last.ID, at); !strings.Contains(string(transcript), want) {
+		t.Errorf("transcript lacks %q:\n%s", want, transcript)
+	}
+	if strings.Contains(string(transcript), "list snapshot "+rootB) {
+		t.Error("the drill read the snapshot of contents B")
+	}
+	if old, err := h.g.NodeByKey(graph.KindBackupSnapshot, oldKey); err != nil || old == nil || old.DeletedAt == nil {
+		t.Errorf("the row named by a root object = %+v, %v; want it marked gone", old, err)
+	}
+	rpos, err := mapping.New(h.st, h.g, slog.New(slog.DiscardHandler)).RPOForServices(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rpos[h.svcID].NewestSnapshot; got != at {
+		t.Errorf("newest snapshot for the RPO = %s; want %s", got, at)
 	}
 }

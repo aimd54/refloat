@@ -174,6 +174,11 @@ later work.
 - **Snapshot times.** Borg prints archive times without a time zone, in
   the local time of the process that reads them. Refloat runs borg
   itself, so the times are read in Refloat's own zone.
+- **Snapshot IDs.** A kopia snapshot is named by its manifest ID, which
+  `kopia snapshot list --manifest-id` shows and `kopia restore` takes.
+  The `k...` ID of its contents is not used, since every snapshot with
+  the same contents has the same one. A borg archive is named by its
+  archive name.
 - **Owners.** An L4 drill restores the numeric owner and the mode each
   file had, from all three tools and whichever user Refloat runs as.
 - **File times.** kopia's tar holds whole seconds, so an L4 drill from

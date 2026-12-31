@@ -150,6 +150,15 @@ func (r *DockerRunner) ImagePorts(ctx context.Context, ref string) ([]int, error
 	return ports, nil
 }
 
+// ImageEnv returns the environment an image sets, as NAME=value.
+func (r *DockerRunner) ImageEnv(ctx context.Context, ref string) ([]string, error) {
+	res, err := r.cli.ImageInspect(ctx, ref)
+	if err != nil || res.Config == nil {
+		return nil, err
+	}
+	return res.Config.Env, nil
+}
+
 // CreateNetwork creates an internal (egress-denied) sandbox network.
 func (r *DockerRunner) CreateNetwork(ctx context.Context, name string) (string, error) {
 	if err := guardName(name); err != nil {

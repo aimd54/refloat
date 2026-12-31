@@ -32,6 +32,12 @@ import (
 // own checks) can still connect.
 func pgDataDirFixture(t *testing.T, dest string, corrupt bool, pw string) {
 	t.Helper()
+	pgDataDirFixtureOn(t, DefaultPostgresImage, dest, corrupt, pw)
+}
+
+// pgDataDirFixtureOn is pgDataDirFixture with the server of another image.
+func pgDataDirFixtureOn(t *testing.T, image, dest string, corrupt bool, pw string) {
+	t.Helper()
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Skip("docker CLI unavailable")
 	}
@@ -62,7 +68,7 @@ chmod -R a+rwX /fx/data
 		flag = "1"
 	}
 	cmd := exec.Command("docker", "run", "--rm", "--user", "postgres", "-e", "CORRUPT="+flag, "-e", "PGPW="+pw,
-		"-v", dest+":/fx", "--entrypoint", "sh", DefaultPostgresImage, "-c", script)
+		"-v", dest+":/fx", "--entrypoint", "sh", image, "-c", script)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build postgres data dir fixture: %v\n%s", err, out)
 	}

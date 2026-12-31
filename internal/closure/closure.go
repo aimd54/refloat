@@ -70,6 +70,28 @@ type Mount struct {
 	Container string
 	Dest      string
 	Source    string
+	Content   Content
+}
+
+// Content is what a mount is known to hold.
+type Content int
+
+const (
+	ContentUnknown    Content = iota // judged by its destination
+	ContentPostgres                  // the data directory of a PostgreSQL server
+	ContentNoDatabase                // nothing of the container's database
+)
+
+// dumpTool names the program that dumps the database kept in the mount, or
+// "" when it holds none.
+func (m Mount) dumpTool() string {
+	switch m.Content {
+	case ContentPostgres:
+		return "pg_dump"
+	case ContentNoDatabase:
+		return ""
+	}
+	return dumpToolFor(m.Dest)
 }
 
 // Image is an image reference that carries no digest.
@@ -334,7 +356,7 @@ func unbackedMount(m Mount, hasDump bool) Finding {
 	if backupPath == "" {
 		backupPath = m.Dest
 	}
-	dumpTool := dumpToolFor(m.Dest)
+	dumpTool := m.dumpTool()
 	switch {
 	case dumpTool != "" && !hasDump:
 		f.Severity = SeverityBlocker

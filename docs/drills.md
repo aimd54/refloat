@@ -344,6 +344,25 @@ Notes: worth knowing, no backup change needed.
     Fix: Nothing to do while the dump job keeps running: restoring from a dump is the reliable way.
 ```
 
+### Where PostgreSQL keeps its data
+
+L4 looks for the data directory where the server does: the directory of
+`-D` or `data_directory` on the command line, else the `PGDATA` of the
+container, else the one of its image (`/var/lib/postgresql/data`, or
+`/var/lib/postgresql/18/docker` for `postgres:18`). The mount closest to
+that directory has to be the one your backup covers. A volume the image
+declares can hide a mount above it: with `postgres:17` and a volume on
+`/var/lib/postgresql`, the data is in an anonymous volume on
+`/var/lib/postgresql/data`, and the closure report names that one.
+
+The official image creates an empty database when it finds none, and an
+app that creates its tables at the first start would then hide the loss.
+So before the stack starts, L4 checks that a data directory your mappings
+cover came back with a database in it. When it did not, for example
+because the backup job could not read the directory, the drill loads the
+mapped dump instead. Without a dump it fails with `snapshot_missing`. A data directory that no mapping covers does not
+fail the drill by itself: the closure report raises it as a blocker.
+
 ### Consistency check for restored data directories
 
 A copy of a postgres data directory taken while the database runs can

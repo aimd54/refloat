@@ -149,6 +149,9 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 		if plan.Containers[i], err = ct.withImageDefaults(ctx, docker); err != nil {
 			return failf(FailStart, "inspect image of %s: %v", ct.Name, err)
 		}
+		if plan.Containers[i], err = plan.Containers[i].withPGData(ctx, docker); err != nil {
+			return failf(FailStart, "inspect image of %s: %v", ct.Name, err)
+		}
 	}
 
 	if err := findHTTPPorts(ctx, docker, plan, spec, rc); err != nil {
@@ -228,6 +231,9 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 	dumpServer, err := plan.dumpServer(dump)
 	if err != nil {
 		rc.evidence.Step("dump", "no server chosen", dump.path, err)
+		return err
+	}
+	if err := checkRestoredClusters(ctx, docker, utilID, plan, dumpServer, rc); err != nil {
 		return err
 	}
 
@@ -378,6 +384,7 @@ type l4Container struct {
 	DependsOn   []string
 	Worker      bool     // runs another command from the image of the container that publishes the port
 	MayFinish   bool     // may be a one-shot container (see mayFinish)
+	PGData      string   // where the official postgres entrypoint keeps the data; empty when unknown
 	Placeholder []string // env names (plus "(entrypoint)", "(cmd)", "(healthcheck)") whose redacted values got drill placeholders
 }
 
@@ -401,6 +408,7 @@ type l4Plan struct {
 	mounts     map[string]map[string]string // stack name → dest → volume name
 	Notes      []string
 	unmapped   []closure.Mount // mounts no confirmed mapping covers (closure report)
+	noCluster  map[string]bool // postgres servers whose mapped data directory came back without a cluster
 }
 
 func (p *l4Plan) describe() string {
@@ -424,9 +432,13 @@ func (p *l4Plan) volume(name string) *l4Volume {
 	return nil
 }
 
-// restoredDataDir reports whether one of the container's restored
-// mounts covers a postgres data directory.
+// restoredDataDir reports whether the data directory of a postgres
+// container came back from a snapshot. Without a known directory, any
+// restored mount in the usual place counts.
 func (p *l4Plan) restoredDataDir(ct l4Container) bool {
+	if dir := ct.pgDataDir(); dir != "" {
+		return !p.noCluster[ct.Name] && p.restoredAt(ct, dir)
+	}
 	for dest, volName := range p.mounts[ct.Name] {
 		if strings.HasPrefix(dest, "/var/lib/postgresql") {
 			if v := p.volume(volName); v != nil && !v.dropped {
@@ -460,14 +472,7 @@ func (p *l4Plan) restoredOtherDataDir(ct l4Container) bool {
 
 // restoredAt reports whether a restored volume holds the directory.
 func (p *l4Plan) restoredAt(ct l4Container, dir string) bool {
-	closest, dest := "", ""
-	for _, mnt := range ct.Mounts {
-		at := path.Clean(mnt.Dest)
-		if (dir == at || strings.HasPrefix(dir, at+"/")) && len(at) > len(closest) {
-			closest, dest = at, mnt.Dest
-		}
-	}
-	v := p.volume(p.mounts[ct.Name][dest])
+	v := p.volume(p.mounts[ct.Name][ct.mountOf(dir)])
 	return v != nil && !v.dropped
 }
 

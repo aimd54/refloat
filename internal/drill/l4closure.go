@@ -20,7 +20,7 @@ import (
 // authRelaxed must come from the run: relaxesDBAuth() on the plan is
 // only a prediction until runL4 has read the image defaults.
 func closureInput(service string, plan *l4Plan, dump *dumpCandidate, authRelaxed []string) closure.Input {
-	in := closure.Input{Service: service, Unmapped: plan.unmapped, AuthRelaxed: authRelaxed}
+	in := closure.Input{Service: service, Unmapped: plan.unmappedMounts(), AuthRelaxed: authRelaxed}
 	server, _ := plan.dumpServer(dump) // nil when several could take it
 	labels := map[string]string{}      // drill volume name -> "<container> data at <dest>"
 	for i := range plan.Containers {

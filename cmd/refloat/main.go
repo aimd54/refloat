@@ -203,6 +203,10 @@ func run(log *slog.Logger) error {
 		drills.SetNotifier(notifier)
 	}
 
+	if err := srv.DeleteStrayTokens(); err != nil {
+		log.Warn("could not look for credentials stored in plain text", "err", err)
+	}
+
 	httpSrv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           srv.Handler(),

@@ -330,3 +330,44 @@ func TestNtfyURLs(t *testing.T) {
 		}
 	}
 }
+
+func TestUnknownSettings(t *testing.T) {
+	e := newSettingsEnv(t)
+	for _, key := range []string{"notify.ntfy.token", "drill.Runners", "drill.runners.", "collector.docker.host", "drill.runners%20", "drill.runners%2Fx", "drill.runners%00", "notify.", "status.collector.docker"} {
+		if code, body := e.put(key, `"hunter2"`); code != http.StatusForbidden || !strings.Contains(body, "forbidden_key") {
+			t.Errorf("%s: status %d %s", key, code, body)
+		}
+	}
+	if all, err := e.srv.st.SettingsByPrefix(""); err != nil || len(all) != 0 {
+		t.Errorf("stored %v, %v", all, err)
+	}
+	for _, key := range editableSettings {
+		if _, checked := checkedSettings[key]; checked {
+			continue
+		}
+		if code, body := e.put(key, `{}`); code != http.StatusOK || e.stored(key) != "{}" {
+			t.Errorf("%s: status %d %s", key, code, body)
+		}
+	}
+
+	// What an earlier version accepted is not shown, and a token goes.
+	e.store("notify.ntfy.token", `"hunter2"`)
+	e.store("metrics.scrape.token", `"hunter2"`)
+	e.store("drill.Runners", `"hunter2"`)
+	e.store("status.token", `"kept"`)
+	shown, body := e.shown()
+	if strings.Contains(body, "hunter2") || len(shown) == 0 {
+		t.Errorf("shown %s", body)
+	}
+	before, _ := e.srv.st.SettingsByPrefix("")
+	if err := e.srv.DeleteStrayTokens(); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := e.srv.st.SettingsByPrefix("")
+	for key := range before {
+		_, kept := after[key]
+		if want := key != "notify.ntfy.token" && key != "metrics.scrape.token"; kept != want {
+			t.Errorf("%s kept: %v", key, kept)
+		}
+	}
+}

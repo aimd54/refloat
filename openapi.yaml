@@ -575,6 +575,7 @@ paths:
           required: true
           schema:
             type: string
+            enum: [collector.docker, collector.restic, drill.gc, drill.l3, drill.l4, drill.runner, drill.runners, emergency.facts, metrics.enabled, notify.ntfy, notify.schedule, retention.policy, rpo.policy, runbook.lab, score.weights]
       requestBody:
         required: true
         content:
@@ -584,7 +585,7 @@ paths:
         "200":
           description: Stored
         "400": { description: The value is not valid; the message never quotes it }
-        "403": { description: Key outside the editable namespaces }
+        "403": { description: Not a key of GET /api/v1/settings }
 
   /api/v1/runbook/exports:
     post:

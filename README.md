@@ -139,6 +139,12 @@ without its database roles. The results were the same with the sandbox on the
 app's own Docker engine and on a second machine. Each app held a small amount
 of test data.
 
+Kubernetes: `refloat kube-report` is an experimental, read-only report on one
+namespace. It lists the newest Longhorn backup recorded for each volume claim,
+and the Secrets and ConfigMaps that no volume backup holds. It restores
+nothing, so it does not show that a restore works: see
+[the guide](docs/kubernetes.md).
+
 Secrets are replaced by placeholders in the sandbox, so a pass does not prove
 that your saved passwords work. The guide to drills lists
 [what else a pass does not prove](docs/drills.md#what-l4-does-not-prove).

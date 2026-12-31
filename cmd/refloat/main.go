@@ -3,7 +3,8 @@
 
 // Command refloat runs the Refloat server: collectors, drill scheduler,
 // API, and embedded web UI in a single process. `refloat rehearse`
-// runs one migration rehearsal instead and exits.
+// runs one migration rehearsal instead and exits; `refloat kube-report`
+// reports on one Kubernetes namespace and exits.
 package main
 
 import (
@@ -28,6 +29,7 @@ import (
 	"github.com/aimd54/refloat/internal/demo"
 	"github.com/aimd54/refloat/internal/drill"
 	"github.com/aimd54/refloat/internal/graph"
+	"github.com/aimd54/refloat/internal/kubereport"
 	"github.com/aimd54/refloat/internal/mapping"
 	"github.com/aimd54/refloat/internal/notify"
 	"github.com/aimd54/refloat/internal/probe"
@@ -45,6 +47,8 @@ const usage = `Usage:
   refloat             run the server (configured by REFLOAT_* environment variables)
   refloat -demo       run the server against a simulated lab
   refloat rehearse    rehearse the migration of one compose project (refloat rehearse --help)
+  refloat kube-report report what backups are recorded for one Kubernetes namespace;
+                      experimental, restores nothing (refloat kube-report --help)
 `
 
 func main() {
@@ -85,6 +89,10 @@ func command(args []string) int {
 		// a second one kills the process.
 		context.AfterFunc(ctx, stop)
 		return rehearse.Main(ctx, args[1:], os.Environ(), os.Stdout, os.Stderr)
+	case "kube-report":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return kubereport.Main(ctx, args[1:], os.Getenv, os.Stdout, os.Stderr)
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(os.Stdout, usage)
 		return 0

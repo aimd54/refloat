@@ -336,7 +336,7 @@ Progress is tracked in [milestones.md](../milestones.md).
 
 **v0.2: Full resurrection (built).** L4 on the local engine or a named remote one; drift timeline; Prometheus metrics; borg + kopia; print-ready HTML runbook; self-drill dogfooding.
 
-**Migration rehearsal (built, current focus).** The recovery closure report, `refloat rehearse`, and an unattended [trial on real apps](../../examples/l4-trial/README.md). The trial ran the sandbox on the app's own Docker engine; a rehearsal between two machines over a network has yet to be validated.
+**Migration rehearsal (built, current focus).** The recovery closure report, `refloat rehearse`, and an unattended [trial on real apps](../../examples/l4-trial/README.md). The trial has run with the sandbox on the app's own Docker engine and on a second machine across a network.
 
 **Withdrawn.** The earlier plans for v0.3, v0.4 and v1.0 no longer stand: Kubernetes, Proxmox, UniFi and NUT collectors with a Kubernetes runner; the what-if simulator, desired-vs-running drift, OIDC, D2 exports and French localization; the target of 30 probe specs and the CNCF application (see [D14](deviations-v0.1.md)). Other sections of this document still describe some of these as part of the original design; none is built or scheduled.
 

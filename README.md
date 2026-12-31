@@ -113,8 +113,9 @@ apps were rebuilt from restic backups and passed the checks, in at least one of
 the backup styles tried: Immich, Paperless-ngx, Nextcloud, WordPress, Miniflux,
 Vaultwarden, Jellyfin, Uptime Kuma and Grafana. Two backups failed, as they
 should: an Immich copy without a folder Immich requires, and a Nextcloud dump
-without its database roles. Each app held a small amount of test data, and the
-sandbox ran on the same Docker engine as the app.
+without its database roles. The results were the same with the sandbox on the
+app's own Docker engine and on a second machine. Each app held a small amount
+of test data.
 
 Secrets are replaced by placeholders in the sandbox, so a pass does not prove
 that your saved passwords work. The guide to drills lists

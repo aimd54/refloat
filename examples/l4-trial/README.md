@@ -134,6 +134,48 @@ TRIAL: PASS (6 of 10 apps pass unattended; threshold 5)
 `PASS_MIN` (default 5) and `APPS_TOTAL` (default 10) change the threshold and
 the number of apps expected.
 
+## Results on two machines
+
+On 2026-12-31 the trial ran with `DRILL_HOST` set to a second machine, whose
+Docker daemon accepted only
+[TLS client certificates](../../docs/rehearse.md#a-drill-host-with-tls-client-certificates).
+All ten apps passed in at least one style, with nobody touching anything, and
+no drill object was left on the second machine.
+
+| App | dump | live |
+|---|---|---|
+| caddy | - | passed |
+| grafana | - | passed |
+| immich | passed | failed |
+| jellyfin | - | passed |
+| miniflux | passed | passed |
+| nextcloud | failed | passed |
+| paperless | passed | passed |
+| uptime-kuma | - | passed |
+| vaultwarden | - | passed |
+| wordpress | passed | passed |
+
+The two failures are correct. The live Immich backup lacks a folder that
+Immich requires, and the Nextcloud dump lacks the database roles its config
+names. Caddy ran on its default configuration, because its Caddyfile is
+deliberately not in the backup.
+
+What this run does not show: the two machines were virtual machines on one
+host, with the same Docker version (29.1.3), CPU and storage driver. Most
+images were already on the second machine. Each app held little data.
+
+To repeat it, follow the TLS setup, then run as root:
+
+```bash
+export DOCKER_TLS_VERIFY=1 DOCKER_CERT_PATH=$PWD/newbox-tls/client
+export DOCKER_HOST=unix:///var/run/docker.sock
+export DRILL_HOST=tcp://newbox.internal:2376 REFLOAT=$PWD/bin/refloat
+examples/l4-trial/run-trial.sh
+```
+
+`DOCKER_HOST` keeps the docker CLI on the local engine: with
+`DOCKER_TLS_VERIFY` set, it otherwise connects to `localhost:2376`.
+
 ## Clean up
 
 ```bash

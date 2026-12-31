@@ -25,6 +25,9 @@ checkout of `main`.
 - [ ] `govulncheck ./...` and `npm audit` report nothing that applies.
 - [ ] restic, borg and kopia have the same version in `tools/get-*.sh` and
       in the Dockerfile.
+- [ ] The socket proxy has the same tag and digest everywhere:
+      `git grep -ohE 'linuxserver/socket-proxy:[^ ]+@[^ ]+' -- deploy docs web/src | sort -u`
+      prints one line. Dependabot updates `deploy/compose.yaml` only.
 
 ## Release
 

@@ -35,7 +35,7 @@ services:
   # GET-only observation proxy: every mutating verb is refused upstream
   # of refloat. linuxserver/socket-proxy denies POST unless POST=1.
   socket-proxy:
-    image: lscr.io/linuxserver/socket-proxy:latest
+    image: lscr.io/linuxserver/socket-proxy:3.4.11@sha256:82cd81286ce9b7378d33ed21163fab119dbd36682d165a9e6eff4355ab5fde59
     restart: unless-stopped
     environment:
       - CONTAINERS=1
@@ -58,7 +58,7 @@ services:
   # Write-capable proxy for the drill runner. Enabled only with
   # --profile drill; keep it off until you schedule drills.
   drill-proxy:
-    image: lscr.io/linuxserver/socket-proxy:latest
+    image: lscr.io/linuxserver/socket-proxy:3.4.11@sha256:82cd81286ce9b7378d33ed21163fab119dbd36682d165a9e6eff4355ab5fde59
     restart: unless-stopped
     profiles: ["drill"]
     environment:

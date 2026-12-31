@@ -10,7 +10,7 @@ GET-only. This is the preset in `deploy/compose.yaml`:
 ```yaml
 services:
   socket-proxy:
-    image: lscr.io/linuxserver/socket-proxy:latest
+    image: lscr.io/linuxserver/socket-proxy:3.4.11@sha256:82cd81286ce9b7378d33ed21163fab119dbd36682d165a9e6eff4355ab5fde59
     environment:
       - CONTAINERS=1   # list/inspect containers
       - IMAGES=1       # image digests for pinning
@@ -32,6 +32,11 @@ Point Refloat at it with `DOCKER_HOST=tcp://socket-proxy:2375`.
 `tecnativa/docker-socket-proxy` works identically (same env-var
 contract) if you prefer it.
 
+The image is pinned to a release and its digest, because a new release can
+refuse calls that the one before allowed. To update it, change the tag and
+the digest together in your compose file, then run an L4 drill.
+`docker buildx imagetools inspect <image>:<tag>` prints the digest.
+
 ## Drill plane (optional, opt-in)
 
 The drill runner builds disposable sandboxes, so it needs POST and
@@ -40,7 +45,7 @@ compose):
 
 ```yaml
   drill-proxy:
-    image: lscr.io/linuxserver/socket-proxy:latest
+    image: lscr.io/linuxserver/socket-proxy:3.4.11@sha256:82cd81286ce9b7378d33ed21163fab119dbd36682d165a9e6eff4355ab5fde59
     environment:
       - CONTAINERS=1
       - IMAGES=1
@@ -114,7 +119,7 @@ address only and reach it through an SSH tunnel:
 # On the drill-box, e.g. docker-compose.drill.yml
 services:
   drill-proxy:
-    image: lscr.io/linuxserver/socket-proxy:latest
+    image: lscr.io/linuxserver/socket-proxy:3.4.11@sha256:82cd81286ce9b7378d33ed21163fab119dbd36682d165a9e6eff4355ab5fde59
     environment:
       - CONTAINERS=1
       - IMAGES=1

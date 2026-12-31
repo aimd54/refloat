@@ -99,7 +99,7 @@ const steps = [
 
 const socketProxySnippet = `services:
   socket-proxy:
-    image: lscr.io/linuxserver/socket-proxy:latest
+    image: lscr.io/linuxserver/socket-proxy:3.4.11@sha256:82cd81286ce9b7378d33ed21163fab119dbd36682d165a9e6eff4355ab5fde59
     environment:
       - CONTAINERS=1
       - IMAGES=1

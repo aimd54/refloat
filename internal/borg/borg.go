@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -170,15 +171,27 @@ func (r *Runner) Stats(ctx context.Context, repo backup.Repo) (*backup.RepoStats
 	return &backup.RepoStats{TotalSize: info.Cache.Stats.UniqueCSize}, nil
 }
 
-func (r *Runner) Check(ctx context.Context, repo backup.Repo) (string, error) {
-	cmd := r.command(ctx, repo, "check", repo.URI)
+// analyzed matches the line borg prints for each archive it checks.
+var analyzed = regexp.MustCompile(`(?m)^Analyzing archive .* \(\d+/\d+\)\r?\n`)
+
+// Check reads every segment of the repository against its checksums, then
+// the metadata of every archive. The lines that name the archives are
+// counted and left out of the output.
+func (r *Runner) Check(ctx context.Context, repo backup.Repo) (backup.CheckResult, error) {
+	cmd := r.command(ctx, repo, "check", "--verbose", repo.URI)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
-	if err != nil {
-		return out.String(), fmt.Errorf("borg check: %w", err)
+	res := backup.CheckResult{
+		Output:   analyzed.ReplaceAllString(out.String(), ""),
+		Verified: len(analyzed.FindAllString(out.String(), -1)),
+		Units:    "archives",
+		DataRead: true,
 	}
-	return out.String(), nil
+	if err != nil {
+		return res, fmt.Errorf("borg check: %w", err)
+	}
+	return res, nil
 }
 
 type lsLine struct {

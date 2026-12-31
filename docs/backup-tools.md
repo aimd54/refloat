@@ -66,11 +66,17 @@ mount refuses it. The permissions above still keep Refloat from writing.
 
 An L1 drill that may not read a file fails with `repo_unreachable` and
 names the file. That is a permission to fix, not damage: do not run the
-repair command the tool may suggest in the transcript.
+repair command the tool may suggest in the transcript. The checks of
+restic and kopia do not open the files that hold your data, so for a
+repository on this machine Refloat opens each of them itself, without
+reading it. For remote storage it does not: a data file that the credential
+may not read is found there only by a restore.
 
 A file that is absent from the repository, or cut short, is damage: the
 drill fails with `integrity_error` and quotes the first line of the tool's
-output that names it.
+output that names it. A kopia repository whose index files are all gone
+looks empty to kopia and passes its own check; the drill reports it as
+damage too.
 
 ## Read-only, per tool
 
@@ -78,7 +84,7 @@ output that names it.
 |---|---|
 | restic | Only read verbs (`snapshots`, `stats`, `check`, `ls`, `dump`, `restore` into scratch), always with `--no-lock`. |
 | borg | Only `info`, `list`, `check`, `extract` and `export-tar`, always with `--bypass-lock`, so not even a lock file is written. Borg's cache and the keys of known repositories live under `<data>/borg`. |
-| kopia | Each repository is connected with `--readonly`, so kopia itself refuses any write to the storage, and with `--no-persist-credentials`, so the password is never written to disk. Connections live under `<data>/kopia`, with a cache per repository. |
+| kopia | Each repository is connected with `--readonly`, so kopia itself refuses any write to the storage, and with `--no-persist-credentials`, so the password is never written to disk. Connections live under `<data>/kopia`, with a cache per repository. A check uses an empty cache of its own. |
 
 For defense in depth, give Refloat a credential the storage itself
 treats as read-only or append-only.
@@ -87,9 +93,33 @@ treats as read-only or append-only.
 
 | Level | restic | borg | kopia |
 |---|---|---|---|
-| L1 | `restic check` | `borg check` | `kopia snapshot verify` |
+| L1 | `restic check`, then every pack of a local repository is opened | `borg check` | every file of a local repository is opened, then `kopia snapshot verify` and `kopia content verify` |
 | L2 | `restic restore --verify` of a sample | `borg extract` of a sample (borg checks every chunk against its id) | `kopia restore` of a sample (kopia checks every object against its hash) |
 | L3 / L4 | `restic dump` | `borg extract --stdout`, or `borg export-tar` for a directory | `kopia restore` into scratch, streamed from there, or `kopia restore --mode=tar` for a directory |
+
+### What L1 reads
+
+| | restic | borg | kopia |
+|---|---|---|---|
+| Index, snapshots and folder listings | read and verified | read and verified | read and verified |
+| Files that hold your data: present and complete | yes, by size | yes | yes, by size |
+| Files that hold your data: readable by Refloat | local repositories | yes | local repositories |
+| Contents of your files | **not read** | read, against the stored checksums | **not read** |
+
+So a restic or kopia L1 passes when bytes inside a data file have changed
+and its size has not. L2 reads the contents of the files it samples, though
+kopia may take them from the cache of an earlier drill. To read everything,
+run the tool yourself now and then: `restic check --read-data`
+or `kopia snapshot verify --verify-files-percent=100`. Both read, and for
+remote storage download, the whole repository or every file of every
+snapshot: about 3 hours for 1 TB at 100 MB/s. In parts,
+`restic check --read-data-subset=1/7` reads a seventh, another one each day
+with `2/7` and so on, and `--verify-files-percent=5` a random 5% of the
+files.
+
+Each L1 reads the index and the folder listings from the repository again,
+in a cache that is removed afterwards. For remote storage that is a download
+of all of them per run.
 
 ## Finding the binaries
 

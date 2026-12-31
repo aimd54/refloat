@@ -71,8 +71,8 @@ func Run(t *testing.T, tool backup.Tool, fx Fixture) {
 	if _, err := tool.Stats(ctx, fx.Repo); err != nil {
 		t.Errorf("Stats: %v", err)
 	}
-	if out, err := tool.Check(ctx, fx.Repo); err != nil {
-		t.Errorf("Check: %v\n%s", err, out)
+	if res, err := tool.Check(ctx, fx.Repo); err != nil || res.Verified < 2 || res.Units == "" {
+		t.Errorf("Check: %v, went through %d %q; want both snapshots\n%s", err, res.Verified, res.Units, res.Output)
 	}
 
 	entries, err := tool.Ls(ctx, fx.Repo, newest.ID, 100)

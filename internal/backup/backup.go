@@ -11,11 +11,15 @@ package backup
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -91,6 +95,19 @@ type RestoreSummary struct {
 	BytesRestored int64  `json:"bytes_restored"`
 }
 
+// CheckResult is what a Tool's check says it did.
+type CheckResult struct {
+	// Output comes as the tool printed it, whatever the outcome: it can
+	// hold credentials, so pass it through Repo.Scrub before keeping it.
+	Output string
+	// Verified counts what the check went through, in Units ("snapshots",
+	// "archives" or "objects"). It is -1 when the output does not say.
+	Verified int
+	Units    string
+	// DataRead tells whether the check read the stored file contents.
+	DataRead bool
+}
+
 // Lister is the collector's part of a Tool.
 type Lister interface {
 	Snapshots(ctx context.Context, repo Repo) ([]Snapshot, error)
@@ -100,10 +117,9 @@ type Lister interface {
 // Tool is a backup tool, driven read-only.
 type Tool interface {
 	Lister
-	// Check verifies the repository's structure (drill L1). The output
-	// comes as the tool printed it, whatever the outcome: it can hold
-	// credentials, so pass it through Repo.Scrub before keeping it.
-	Check(ctx context.Context, repo Repo) (string, error)
+	// Check verifies the repository's structure (drill L1), from the
+	// repository itself rather than from a cache of an earlier run.
+	Check(ctx context.Context, repo Repo) (CheckResult, error)
 	// Ls lists up to limit files of a snapshot.
 	Ls(ctx context.Context, repo Repo, snapshotID string, limit int) ([]LsEntry, error)
 	// DumpHead reads the first n bytes of DumpStream.
@@ -202,6 +218,66 @@ func Head(ctx context.Context, t Tool, repo Repo, snapshotID, path string, n int
 		return nil, fmt.Errorf("dump %s: no data", path)
 	}
 	return head[:read], nil
+}
+
+// LastCount returns the number captured by the last match of re in a
+// tool's output, or -1 when there is none.
+func LastCount(re *regexp.Regexp, out string) int {
+	all := re.FindAllStringSubmatch(out, -1)
+	if len(all) == 0 {
+		return -1
+	}
+	n, err := strconv.Atoi(all[len(all)-1][1])
+	if err != nil {
+		return -1
+	}
+	return n
+}
+
+// LocalDir returns the directory of a repository on this machine, or ""
+// for a remote one.
+func (r Repo) LocalDir() string {
+	for _, prefix := range []string{"local:", "filesystem:"} {
+		if dir, ok := strings.CutPrefix(r.URI, prefix); ok {
+			return dir
+		}
+	}
+	if filepath.IsAbs(r.URI) {
+		return r.URI
+	}
+	return ""
+}
+
+// OpenFiles opens every regular file under dir whose path, relative to dir,
+// is accepted by want, without reading it. It returns how many opened, and
+// the error of the first that did not. A file removed meanwhile is skipped.
+func OpenFiles(ctx context.Context, dir string, want func(rel string) bool) (int, error) {
+	opened := 0
+	// The trailing separator follows dir when it is a symbolic link.
+	err := filepath.WalkDir(dir+string(filepath.Separator), func(p string, d os.DirEntry, err error) error {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if rel, err := filepath.Rel(dir, p); err != nil || !d.Type().IsRegular() || !want(rel) {
+			return err
+		}
+		f, err := os.Open(p)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		opened++
+		return f.Close()
+	})
+	return opened, err
 }
 
 // Count totals the regular files restored under target, for tools that

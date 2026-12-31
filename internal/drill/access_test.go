@@ -4,6 +4,7 @@
 package drill
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -66,18 +67,50 @@ func corrupt(t *testing.T, name string) {
 	}
 }
 
+// resticDataPack returns the path in the repository of the pack that holds
+// file contents, which "restic check" does not open.
+func resticDataPack(t *testing.T, h *harness) string {
+	t.Helper()
+	for id := range strings.FieldsSeq(string(h.writer(t, backup.KindRestic, "list", "index", "--no-lock"))) {
+		var index struct {
+			Packs []struct {
+				ID    string
+				Blobs []struct{ Type string }
+			}
+		}
+		if err := json.Unmarshal(h.writer(t, backup.KindRestic, "cat", "index", id, "--no-lock"), &index); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range index.Packs {
+			if p.Blobs[0].Type == "data" {
+				return filepath.Join("data", p.ID[:2], p.ID)
+			}
+		}
+	}
+	t.Fatal("no pack of file data")
+	return ""
+}
+
 func TestL1UnreadableFileIsNotDamage(t *testing.T) {
 	for _, tc := range []struct{ name, kind, file string }{
 		{"restic index", backup.KindRestic, "index/*"},
 		{"restic snapshot", backup.KindRestic, "snapshots/*"},
 		{"restic pack folder", backup.KindRestic, "data"},
 		{"restic pack subfolder", backup.KindRestic, "data/*"},
+		{"restic pack of file data", backup.KindRestic, "data pack"},
 		{"borg segment", backup.KindBorg, "data/0/?"},
 		{"kopia index", backup.KindKopia, "x*/*/*.f"},
+		{"kopia index folder", backup.KindKopia, "x*"},
+		{"kopia pack of file data", backup.KindKopia, "p*/*/*.f"},
+		{"kopia pack folder", backup.KindKopia, "p*"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := harnessFor(t, tc.kind)
-			name := repoFile(t, h, tc.file)
+			file := tc.file
+			if file == "data pack" {
+				file = resticDataPack(t, h)
+			}
+			name := repoFile(t, h, file)
 			if err := os.Chmod(name, 0); err != nil {
 				t.Fatal(err)
 			}
@@ -142,6 +175,7 @@ func TestLostPackIsIntegrityError(t *testing.T) {
 		{"borg list", backup.KindBorg, "data/0/*", 2, `Inconsistency detected`},
 		{"kopia check, data", backup.KindKopia, "p*/*/*.f", 1, `missing blob p`},
 		{"kopia check, metadata", backup.KindKopia, "q*/*/*.f", 1, `blob with ID q[^ ]+: BLOB not found`},
+		{"kopia check, index", backup.KindKopia, "x*/*/*.f", 1, `the index lists no content`},
 		{"kopia list", backup.KindKopia, "q*/*/*.f", 2, `BLOB not found`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -156,6 +190,92 @@ func TestLostPackIsIntegrityError(t *testing.T) {
 			}
 			if !regexp.MustCompile(tc.names).MatchString(run.Summary) {
 				t.Errorf("summary does not name what is lost (%s): %s", tc.names, run.Summary)
+			}
+		})
+	}
+}
+
+func TestL1TruncatedPackIsIntegrityError(t *testing.T) {
+	for _, kind := range backup.Kinds {
+		t.Run(kind, func(t *testing.T) {
+			h := harnessFor(t, kind)
+			var name string
+			switch kind {
+			case backup.KindRestic:
+				name = repoFile(t, h, resticDataPack(t, h))
+			case backup.KindBorg:
+				name = largestSegment(t, h)
+			case backup.KindKopia:
+				name = repoFile(t, h, "p*/*/*.f")
+			}
+			info, err := os.Stat(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(name, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Truncate(name, info.Size()/2); err != nil {
+				t.Fatal(err)
+			}
+			run := h.runDrill(t, 1)
+			if run.Status != "failed" || run.FailureKind != FailIntegrity {
+				t.Fatalf("L1 = %s/%s; want failed/%s (%s)", run.Status, run.FailureKind, FailIntegrity, run.Summary)
+			}
+		})
+	}
+}
+
+// largestSegment is the borg segment that holds the backed-up files.
+func largestSegment(t *testing.T, h *harness) string {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(h.dir, "repo", "data/0/*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var largest string
+	var size int64
+	for _, name := range found {
+		info, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Size() > size {
+			largest, size = name, info.Size()
+		}
+	}
+	return largest
+}
+
+// The collector and earlier drills leave kopia's cache full: the check has
+// to read the index from the repository all the same.
+func TestL1KopiaReadsTheRepositoryNotItsCache(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		breakFile  func(t *testing.T, name string)
+	}{
+		{"corrupt", FailIntegrity, corrupt},
+		{"unreadable", FailRepoUnreachable, func(t *testing.T, name string) {
+			if err := os.Chmod(name, 0); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if os.Getuid() == 0 {
+				t.Skip("root reads every file whatever its mode")
+			}
+			h := newToolHarness(t, backup.KindKopia, repoPassword)
+			if run := h.runDrill(t, 1); run.Status != "passed" {
+				t.Fatalf("L1 on the sound repository = %s: %s", run.Status, run.Summary)
+			}
+			tc.breakFile(t, repoFile(t, h, "x*/*/*.f"))
+			run := h.runDrill(t, 1)
+			if run.Status != "failed" || run.FailureKind != tc.want {
+				t.Fatalf("L1 = %s/%s; want failed/%s (%s)", run.Status, run.FailureKind, tc.want, run.Summary)
+			}
+			if left, err := filepath.Glob(filepath.Join(h.dir, "refloat", "kopia", "check-*")); err != nil || len(left) != 0 {
+				t.Errorf("the check left its cache behind: %v, %v", left, err)
 			}
 		})
 	}

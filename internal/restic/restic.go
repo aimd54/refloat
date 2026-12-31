@@ -18,6 +18,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/aimd54/refloat/internal/backup"
@@ -131,10 +133,32 @@ func (r *Runner) runPlain(ctx context.Context, repo Repo, args ...string) (strin
 	return out.String(), nil
 }
 
-// Check runs the structural repository check (drill L1). The combined
-// output is returned in both outcomes.
-func (r *Runner) Check(ctx context.Context, repo Repo) (string, error) {
-	return r.runPlain(ctx, repo, "check")
+var (
+	// checkedSnapshots finds "3 / 3 snapshots", or "0 snapshots" for a
+	// repository without any.
+	checkedSnapshots = regexp.MustCompile(`(?m)(\d+)(?: / \d+)? snapshots$`)
+	packName         = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+// Check runs the structural repository check (drill L1), which restic does
+// with an empty cache. restic compares the size of each data pack with the
+// index and opens none of them, so Check opens those of a local repository.
+func (r *Runner) Check(ctx context.Context, repo Repo) (backup.CheckResult, error) {
+	out, err := r.runPlain(ctx, repo, "check")
+	res := backup.CheckResult{Output: out, Verified: backup.LastCount(checkedSnapshots, out), Units: "snapshots"}
+	dir := repo.LocalDir()
+	if err != nil || dir == "" {
+		return res, err
+	}
+	opened, err := backup.OpenFiles(ctx, filepath.Join(dir, "data"), func(rel string) bool {
+		return packName.MatchString(filepath.Base(rel))
+	})
+	if err != nil {
+		res.Output = err.Error() + "\n" + res.Output
+		return res, fmt.Errorf("open the packs: %w", err)
+	}
+	res.Output += fmt.Sprintf("opened %d packs without reading them\n", opened)
+	return res, nil
 }
 
 // Ls lists snapshot contents (streamed JSON lines), capped at limit

@@ -98,14 +98,14 @@ func (e *Engine) runL1(ctx context.Context, rc *runContext) error {
 		if err != nil {
 			return failf(FailRepoUnreachable, "credentials for %s: %v", row.ID, err)
 		}
-		out, err := runner.Check(ctx, *repo)
-		rc.evidence.Step("check", kindName(row)+" check on repo "+row.ID, repo.Scrub(out), err)
+		res, err := runner.Check(ctx, *repo)
+		rc.evidence.Step("check", kindName(row)+" check on repo "+row.ID, repo.Scrub(res.Output), err)
 		if err != nil {
 			if ctx.Err() != nil {
 				return failf(FailBudget, "budget exceeded during check")
 			}
 			// Read as printed: a password can be a word of the message.
-			out = truncate(out, maxStepOutput)
+			out := truncate(res.Output, maxStepOutput)
 			if lost := lostData(out); lost != "" {
 				return failf(FailIntegrity, "repo %s failed integrity check: %v: %s", row.ID, err, truncate(repo.Scrub(lost), 500))
 			}
@@ -399,6 +399,7 @@ var lostFile = regexp.MustCompile(`(?m)^.*(?:` +
 	`|<data/[0-9a-f]+>.*(?:no such file|does not exist|file is too short)` +
 	`|FileNotFoundError: .*/data(?:/\d+)*'` +
 	`|Inconsistency detected` +
+	`|out of bounds of its pack blob` +
 	`|missing blob|BLOB not found).*$`)
 
 // lostData returns the first line of a tool's output that shows a lost

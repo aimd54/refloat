@@ -305,20 +305,66 @@ func (r *Runner) Stats(ctx context.Context, repo backup.Repo) (*backup.RepoStats
 	return st, nil
 }
 
-// Check verifies that every snapshot's directory structure and file
-// contents are present in the repository.
-func (r *Runner) Check(ctx context.Context, repo backup.Repo) (string, error) {
-	if err := r.connect(ctx, repo); err != nil {
-		return err.Error(), err
+var (
+	verifiedObjects  = regexp.MustCompile(`Finished processing (\d+) objects`)
+	verifiedContents = regexp.MustCompile(`"verifiedContents":(\d+)`)
+)
+
+// Check verifies that the directories of every snapshot can be read and
+// that the storage holds the packs behind every file, at the size the index
+// expects. It connects anew with an empty cache, since kopia answers from
+// its cache for an index or a directory it has read before. kopia opens no
+// pack of file data and goes on trying to list a folder it may not read, so
+// Check first opens the files of a local repository, all but the logs.
+func (r *Runner) Check(ctx context.Context, repo backup.Repo) (backup.CheckResult, error) {
+	res := backup.CheckResult{Verified: -1, Units: "objects"}
+	if local := repo.LocalDir(); local != "" {
+		opened, err := backup.OpenFiles(ctx, local, func(rel string) bool {
+			return strings.HasSuffix(rel, ".f") && !strings.HasPrefix(rel, "_")
+		})
+		if err != nil {
+			res.Output = err.Error()
+			return res, fmt.Errorf("open the files of the repository: %w", err)
+		}
+		res.Output = fmt.Sprintf("opened %d files of the repository without reading them\n", opened)
 	}
-	cmd := r.command(ctx, repo, "snapshot", "verify")
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	err := cmd.Run()
+	dir := filepath.Join(r.ConfigDir, "check-"+repoKey(repo))
+	// An interrupted check leaves its cache behind.
+	if err := os.RemoveAll(dir); err != nil {
+		return res, err
+	}
+	defer os.RemoveAll(dir)
+	fresh := &Runner{Bin: r.Bin, ConfigDir: dir}
+	if err := fresh.connect(ctx, repo); err != nil {
+		res.Output = err.Error()
+		return res, err
+	}
+	verify := func(kind string) (string, error) {
+		cmd := fresh.command(ctx, repo, kind, "verify")
+		var out bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &out
+		err := cmd.Run()
+		res.Output += out.String()
+		if err != nil {
+			err = fmt.Errorf("kopia %s verify: %w", kind, err)
+		}
+		return out.String(), err
+	}
+
+	out, err := verify("snapshot")
 	if err != nil {
-		return out.String(), fmt.Errorf("kopia snapshot verify: %w", err)
+		return res, err
 	}
-	return out.String(), nil
+	res.Verified = backup.LastCount(verifiedObjects, out)
+	if out, err = verify("content"); err != nil {
+		return res, err
+	}
+	// Creating a repository writes a first content, so none means that the
+	// index is gone.
+	if backup.LastCount(verifiedContents, out) == 0 {
+		return res, errors.New("kopia content verify: the index lists no content, so its files (named x...) are lost")
+	}
+	return res, nil
 }
 
 // root finds what a snapshot recorded of the path it backed up.

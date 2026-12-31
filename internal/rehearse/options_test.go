@@ -36,6 +36,8 @@ func TestValidate(t *testing.T) {
 		{"ssh drill host", func(o *Options) { o.DrillHost = "ssh://me@newbox" }, "ssh:// is not supported"},
 		{"bare source host", func(o *Options) { o.SourceHost = "newbox:2375" }, "want unix:///path/to/docker.sock or tcp://host:port"},
 		{"ssh DOCKER_HOST", func(o *Options) { o.Env = []string{"DOCKER_HOST=ssh://me@box"} }, "DOCKER_HOST ssh://me@box: ssh:// is not supported"},
+		{"password in a host", func(o *Options) { o.DrillHost = "http://bob:hun/ter2@h:1" }, `--drill-host "http://[REDACTED]": want`},
+		{"password in an ssh host", func(o *Options) { o.DrillHost = "ssh://bob:hun/ter2@h" }, "--drill-host ssh://[REDACTED]: ssh://"},
 		{"DOCKER_HOST unused", func(o *Options) {
 			o.SourceHost, o.DrillHost = "unix:///var/run/docker.sock", "tcp://newbox.example:2375"
 			o.Env = []string{"DOCKER_HOST=ssh://me@box"}

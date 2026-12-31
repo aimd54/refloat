@@ -50,7 +50,7 @@ func wantFailure(t *testing.T, run store.DrillRun, kind string, wants ...string)
 func TestUnreachableRunnerIsNamed(t *testing.T) {
 	for _, tc := range []struct{ name, host, want string }{
 		{"refused", "tcp://admin:box-password@127.0.0.1:1", "127.0.0.1:1"},
-		{"invalid address", "tcp://admin:box-password@127.0.0.1:port", "invalid port"},
+		{"invalid address", "tcp://admin:box-password@127.0.0.1:port", "address is not valid"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := remoteRun(t, tc.host)

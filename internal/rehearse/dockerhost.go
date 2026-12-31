@@ -13,6 +13,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/aimd54/refloat/internal/drill"
+	"github.com/aimd54/refloat/internal/secret"
 )
 
 // dockerEndpoint is how one side of the rehearsal reaches its engine.
@@ -41,7 +42,7 @@ func (o Options) dockerEndpoint(host string) (dockerEndpoint, error) {
 		for _, name := range []string{"DOCKER_TLS", "DOCKER_CERT_PATH"} {
 			if lookupEnv(o.Env, name) != "" {
 				return dockerEndpoint{}, fmt.Errorf("%[1]s is set without DOCKER_TLS_VERIFY: "+
-					"set DOCKER_TLS_VERIFY=1 to use TLS with %[2]s, or unset %[1]s to connect without TLS", name, resolved)
+					"set DOCKER_TLS_VERIFY=1 to use TLS with %[2]s, or unset %[1]s to connect without TLS", name, secret.MaskServer(resolved))
 			}
 		}
 		return dockerEndpoint{host: host}, nil
@@ -66,7 +67,7 @@ func (e dockerEndpoint) checkCerts() error {
 	}
 	runner, err := drill.NewDockerRunnerTLS(e.host, e.certDir)
 	if err != nil {
-		return fmt.Errorf("DOCKER_TLS_VERIFY is set, and %s needs ca.pem, cert.pem and key.pem in %s: %w", e.host, e.certDir, err)
+		return fmt.Errorf("DOCKER_TLS_VERIFY is set, and %s needs ca.pem, cert.pem and key.pem in %s: %w", secret.MaskServer(e.host), e.certDir, err)
 	}
 	return runner.Close()
 }

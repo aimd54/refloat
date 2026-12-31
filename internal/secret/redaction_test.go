@@ -129,3 +129,61 @@ func TestURLCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestServerAddresses(t *testing.T) {
+	const r = Redacted
+	const refused = "refused"
+	for _, c := range []struct{ in, docker, masked string }{
+		{"tcp://bob:PW@h:1", "tcp://h:1", "tcp://bob:" + r + "@h:1"},
+		{"tcp://bob:P@W@h:1/base", "tcp://h:1/base", "tcp://bob:" + r + "@h:1/base"},
+		{"tcp://bob:%zz@[::1]:1", "tcp://[::1]:1", "tcp://bob:" + r + "@[::1]:1"},
+		{"https://me@example.com:PW@h", "https://h", "https://me@example.com:" + r + "@h"},
+		{"tcp://:PW@h:1", "tcp://h:1", "tcp://:" + r + "@h:1"},
+		{"tcp://PW@h:1", "tcp://h:1", "tcp://" + r + "@h:1"},
+		{"tcp://PW:@h:1", "tcp://h:1", "tcp://" + r + "@h:1"},
+		{"https://P W[@h", "https://h", "https://" + r + "@h"},
+		{"bob:PW@h:1", "h:1", "bob:" + r + "@h:1"},
+		{"ssh://bob@h", "ssh://h", "ssh://bob@h"},
+		{"ssh://bob:PW@h", "ssh://h", "ssh://bob:" + r + "@h"},
+		// Where the host begins is not clear.
+		{"tcp://bob:PW/TAIL@h:1", refused, "tcp://" + r},
+		{"tcp://bo/b:PW@h:1", refused, "tcp://" + r},
+		{"tcp://localhost:12/PW@h:1", refused, "tcp://" + r},
+		{"tcp://localhost:12#PW@h:1", refused, "tcp://" + r},
+		{"tcp://localhost:12?PW@h:1", refused, "tcp://" + r},
+		{"tcp://bob:PW\\TAIL@h:1", refused, "tcp://" + r},
+		{"tcp://bob%3APW%40h:1", refused, "tcp://" + r},
+		{"tcp://h:1/PW%40h", refused, "tcp://" + r},
+		{"tcp://h:1#PW", refused, "tcp://" + r},
+		{"tcp://bob:PW", refused, "tcp://" + r},
+		{"tcp://h:1/a@b", refused, "tcp://" + r},
+		{"unix://bob:PW@127.0.0.1", refused, "unix://" + r},
+		{"https:/bob:PW@h", refused, r},
+		{"bob:PW", refused, r},
+		{"P W://h", refused, r},
+		// Nothing to hide.
+		{"", "", ""},
+		{"h:1", "h:1", "h:1"},
+		{"tcp://h:1", "tcp://h:1", "tcp://h:1"},
+		{"tcp://:1", "tcp://:1", "tcp://:1"},
+		{"https://h.example/a%20b/~c", "https://h.example/a%20b/~c", "https://h.example/a%20b/~c"},
+		{"tcp://[fe80::1%25eth0]:1/a", "tcp://[fe80::1%25eth0]:1/a", "tcp://[fe80::1%25eth0]:1/a"},
+		{"unix:///run/a:b@c.sock", "unix:///run/a:b@c.sock", "unix:///run/a:b@c.sock"},
+		{"unix://@abstract", "unix://@abstract", "unix://@abstract"},
+		{"npipe:////./pipe/docker_engine", "npipe:////./pipe/docker_engine", "npipe:////./pipe/docker_engine"},
+	} {
+		got, err := DockerHost(c.in)
+		if err != nil {
+			got = refused
+			if err != ErrDockerHost || ClearServer(c.in) {
+				t.Errorf("DockerHost(%q): %v", c.in, err)
+			}
+		}
+		if got != c.docker {
+			t.Errorf("DockerHost(%q) = %q; want %q", c.in, got, c.docker)
+		}
+		if got := MaskServer(c.in); got != c.masked {
+			t.Errorf("MaskServer(%q) = %q; want %q", c.in, got, c.masked)
+		}
+	}
+}

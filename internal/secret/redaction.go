@@ -4,6 +4,7 @@
 package secret
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 )
@@ -126,6 +127,72 @@ func addressPassword(addr string) (start, end int) {
 		return 0, 0
 	}
 	return loc[1], at
+}
+
+// ErrDockerHost reports a Docker host address whose host is not clear. It
+// does not quote the address, which may hold a password.
+var ErrDockerHost = errors.New("the Docker host address is not valid: use tcp://host:port or unix:///path/to/docker.sock")
+
+var (
+	schemeRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://$`)
+	socketRe = regexp.MustCompile(`^(?:/.*|@?[\w./-]+)$`)
+	// serverRe matches a host with an optional port and path.
+	serverRe = regexp.MustCompile(`^(?:\[[0-9A-Fa-f:.]+(?:%25[\w.-]+)?\]|[^/\\?#\s@%:\[\]]*)(?::\d{1,5})?(?:/[^?#@\s]*)?$`)
+)
+
+// splitServer splits the address of a server around the user and password
+// in it. ok is false when it is not clear where they end and the host
+// begins; scheme is then empty unless it can be shown.
+func splitServer(addr string) (scheme, userinfo, host string, ok bool) {
+	host = addr
+	if i := strings.Index(addr, "://"); i >= 0 {
+		scheme, host = addr[:i+3], addr[i+3:]
+		if !schemeRe.MatchString(scheme) {
+			return "", "", "", false
+		}
+	}
+	if scheme == "unix://" || scheme == "npipe://" {
+		return scheme, "", host, socketRe.MatchString(host)
+	}
+	if at := strings.LastIndex(host, "@"); at >= 0 {
+		userinfo, host = host[:at], host[at+1:]
+	}
+	ok = !strings.ContainsAny(userinfo, `/\?#`) && serverRe.MatchString(host) && !strings.Contains(host, "%40")
+	return scheme, userinfo, host, ok
+}
+
+// ClearServer reports whether it is clear which part of an address is the
+// host. A password with an unencoded separator makes it unclear.
+func ClearServer(addr string) bool {
+	_, _, _, ok := splitServer(addr)
+	return ok
+}
+
+// DockerHost returns a Docker host address without the user and password
+// in it. The Docker client never sends them, but quotes them in errors.
+func DockerHost(addr string) (string, error) {
+	scheme, _, host, ok := splitServer(addr)
+	if !ok {
+		return "", ErrDockerHost
+	}
+	return scheme + host, nil
+}
+
+// MaskServer masks the password in the address of a server. A user without
+// a password is masked too, except for SSH. When it is not clear which part
+// is the host, all that follows the scheme is masked.
+func MaskServer(addr string) string {
+	scheme, userinfo, host, ok := splitServer(addr)
+	user, password, _ := strings.Cut(userinfo, ":")
+	switch {
+	case !ok:
+		return scheme + Redacted
+	case userinfo == "", password == "" && scheme == "ssh://":
+		return addr
+	case password == "":
+		return scheme + Redacted + "@" + host
+	}
+	return scheme + user + ":" + Redacted + "@" + host
 }
 
 // sensitiveWord matches a name containing one of the patterns.

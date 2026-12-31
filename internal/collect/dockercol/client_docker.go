@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -18,6 +19,8 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+
+	"github.com/aimd54/refloat/internal/secret"
 )
 
 // dockerClient adapts the official SDK to the Client interface. This is
@@ -28,12 +31,31 @@ type dockerClient struct {
 	cli *client.Client
 }
 
-func newDockerClient(host string) (Client, error) {
+// HostOpts returns the client options for a Docker host without the user
+// and password in its address. An empty host takes the DOCKER_* variables.
+func HostOpts(host string) ([]client.Opt, error) {
+	fromEnv := host == ""
+	if fromEnv {
+		host = os.Getenv(client.EnvOverrideHost)
+	}
+	host, err := secret.DockerHost(host)
+	if err != nil {
+		return nil, err
+	}
 	var opts []client.Opt
+	if fromEnv {
+		opts = append(opts, client.WithTLSClientConfigFromEnv(), client.WithAPIVersionFromEnv())
+	}
 	if host != "" {
 		opts = append(opts, client.WithHost(host))
-	} else {
-		opts = append(opts, client.FromEnv)
+	}
+	return opts, nil
+}
+
+func newDockerClient(host string) (Client, error) {
+	opts, err := HostOpts(host)
+	if err != nil {
+		return nil, err
 	}
 	cli, err := client.New(opts...)
 	if err != nil {
@@ -46,6 +68,10 @@ func newDockerClient(host string) (Client, error) {
 // the only authority trusted for the server, and the client certificate
 // in cert.pem and key.pem; a missing file is an error.
 func NewTLSClient(host, certDir string) (Client, error) {
+	host, err := secret.DockerHost(host)
+	if err != nil {
+		return nil, err
+	}
 	cli, err := client.New(
 		client.WithHost(host),
 		client.WithTLSClientConfig(filepath.Join(certDir, "ca.pem"), filepath.Join(certDir, "cert.pem"), filepath.Join(certDir, "key.pem")),

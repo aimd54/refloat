@@ -29,6 +29,7 @@ func TestDockerEndpoint(t *testing.T) {
 		{"path without verify", tcp, []string{"DOCKER_CERT_PATH=/certs"}, dockerEndpoint{}, "DOCKER_CERT_PATH is set without DOCKER_TLS_VERIFY"},
 		{"path, verify empty", tcp, []string{"DOCKER_CERT_PATH=/certs", "DOCKER_TLS_VERIFY="}, dockerEndpoint{}, "DOCKER_CERT_PATH is set without DOCKER_TLS_VERIFY"},
 		{"DOCKER_TLS without verify", tcp, []string{"DOCKER_TLS=1"}, dockerEndpoint{}, "DOCKER_TLS is set without DOCKER_TLS_VERIFY"},
+		{"password in the host", "tcp://bob:hunter2@h:1", []string{"DOCKER_TLS=1"}, dockerEndpoint{}, "to use TLS with tcp://bob:[REDACTED]@h:1,"},
 		{"DOCKER_TLS=0 without verify", tcp, []string{"DOCKER_TLS=0", "DOCKER_CERT_PATH=/certs"}, dockerEndpoint{}, "DOCKER_TLS is set without DOCKER_TLS_VERIFY"},
 		{"DOCKER_TLS empty", tcp, []string{"DOCKER_TLS="}, dockerEndpoint{host: tcp}, ""},
 		{"DOCKER_TLS with verify", tcp, []string{"DOCKER_TLS=1", "DOCKER_TLS_VERIFY=1", "DOCKER_CERT_PATH=/certs"}, dockerEndpoint{tcp, "/certs"}, ""},

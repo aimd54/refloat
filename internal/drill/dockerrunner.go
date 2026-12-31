@@ -47,11 +47,9 @@ type DockerRunner struct {
 }
 
 func NewDockerRunner(host string) (*DockerRunner, error) {
-	var opts []client.Opt
-	if host != "" {
-		opts = append(opts, client.WithHost(host))
-	} else {
-		opts = append(opts, client.FromEnv)
+	opts, err := dockercol.HostOpts(host)
+	if err != nil {
+		return nil, err
 	}
 	return newDockerRunner(opts...)
 }
@@ -70,6 +68,10 @@ func newDockerRunner(opts ...client.Opt) (*DockerRunner, error) {
 // ca.pem, the only authority trusted for the server, and the client
 // certificate in cert.pem and key.pem; a missing file is an error.
 func NewDockerRunnerTLS(host, certDir string) (*DockerRunner, error) {
+	host, err := secret.DockerHost(host)
+	if err != nil {
+		return nil, err
+	}
 	return newDockerRunner(
 		client.WithHost(host),
 		client.WithTLSClientConfig(filepath.Join(certDir, "ca.pem"), filepath.Join(certDir, "cert.pem"), filepath.Join(certDir, "key.pem")),

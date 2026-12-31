@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/aimd54/refloat/internal/backup"
+	"github.com/aimd54/refloat/internal/secret"
 )
 
 // Exit codes of refloat rehearse.
@@ -116,9 +117,9 @@ func validHost(flag, host string) error {
 		return nil
 	case strings.HasPrefix(host, "ssh://"):
 		return fmt.Errorf("%s %s: ssh:// is not supported; forward the socket instead "+
-			"(ssh -NL /tmp/box.sock:/var/run/docker.sock user@box) and pass unix:///tmp/box.sock", flag, host)
+			"(ssh -NL /tmp/box.sock:/var/run/docker.sock user@box) and pass unix:///tmp/box.sock", flag, secret.MaskServer(host))
 	default:
-		return fmt.Errorf("%s %q: want unix:///path/to/docker.sock or tcp://host:port", flag, host)
+		return fmt.Errorf("%s %q: want unix:///path/to/docker.sock or tcp://host:port", flag, secret.MaskServer(host))
 	}
 }
 

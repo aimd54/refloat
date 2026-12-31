@@ -5,7 +5,9 @@ package secret
 
 import (
 	"errors"
+	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -245,4 +247,47 @@ func RedactEnvValue(name, value string) string {
 		return Redacted
 	}
 	return SanitizeValue(value)
+}
+
+// secretsDir is where Compose, Swarm and Podman put a container's secrets.
+const secretsDir = "/run/secrets"
+
+// plainPathRe matches an absolute path made of ordinary file names, without
+// the characters that addresses, assignments and base64 text use.
+var plainPathRe = regexp.MustCompile(`^(?:/[A-Za-z0-9._-]+)+$`)
+
+// IsSecretFileVar reports whether a variable names a file that holds a
+// secret, as POSTGRES_PASSWORD_FILE does.
+func IsSecretFileVar(name string) bool {
+	return strings.HasSuffix(name, "_FILE") && IsSensitiveName(name)
+}
+
+// IsSecretFilePath reports whether value is surely the path of a file, and
+// not a secret pasted into a *_FILE variable: a plain absolute path that is
+// one of the container's mounts, or lies in one or in /run/secrets without
+// a part that looks generated. mounts are the paths mounted in the container.
+func IsSecretFilePath(value string, mounts []string) bool {
+	if !plainPathRe.MatchString(value) || path.Clean(value) != value {
+		return false
+	}
+	for _, dir := range append([]string{secretsDir}, mounts...) {
+		dir = path.Clean(dir)
+		if value == dir {
+			return dir != secretsDir
+		}
+		rest, ok := strings.CutPrefix(value, dir+"/")
+		if ok && !slices.ContainsFunc(strings.Split(rest, "/"), looksGenerated) {
+			return true
+		}
+	}
+	return false
+}
+
+// looksGenerated reports whether part of a path, split at dots, dashes and
+// underscores, holds a run of 20 or more letters and digits, as keys and
+// tokens do.
+func looksGenerated(part string) bool {
+	return slices.ContainsFunc(strings.FieldsFunc(part, func(c rune) bool { return strings.ContainsRune("._-", c) }), func(run string) bool {
+		return len(run) >= 20 && strings.ContainsAny(run, "0123456789") && strings.Trim(run, "0123456789") != ""
+	})
 }

@@ -52,7 +52,7 @@ func buildFixture(t *testing.T) (*store.Store, string) {
 	dbID, err := g.UpsertNode(ts, graph.KindContainer, "e1/container/app/db/1", "docker:e1", map[string]any{
 		"name": "app-db-1", "compose_project": "app", "compose_service": "db",
 		"image": "postgres:16", "repo_digest": "postgres@sha256:beef",
-		"env":    []string{"POSTGRES_PASSWORD=[REDACTED]"},
+		"env":    []string{"POSTGRES_PASSWORD=[REDACTED]", "REPLICA_PASSWORD_FILE=/run/secrets/replica"},
 		"mounts": []map[string]any{{"type": "volume", "name": "app_pgdata", "source": "app_pgdata", "destination": "/var/lib/postgresql/data", "rw": true}},
 	})
 	if err != nil {
@@ -99,9 +99,10 @@ func TestGenerate(t *testing.T) {
 	for _, want := range []string{
 		"ghcr.io/example/web@sha256:abcd", // digest-pinned
 		"postgres@sha256:beef",
-		"DB_PASSWORD=${DB_PASSWORD}", // secret → placeholder
-		"DB_URL=${DB_URL}",           // masked DSN → placeholder
-		"TZ=Etc/UTC",                 // harmless value inline
+		"DB_PASSWORD=${DB_PASSWORD}",                 // secret → placeholder
+		"DB_URL=${DB_URL}",                           // masked DSN → placeholder
+		"TZ=Etc/UTC",                                 // harmless value inline
+		"REPLICA_PASSWORD_FILE=/run/secrets/replica", // path of a secret file inline
 		"app_data:/data:rw",
 		"/srv/app/config:/config:ro",
 		"8080:8080/tcp",
@@ -133,6 +134,10 @@ func TestGenerate(t *testing.T) {
 		if !strings.Contains(env, want) {
 			t.Errorf("env template missing %q\n---\n%s", want, env)
 		}
+	}
+
+	if notes := strings.Join(res.Notes, "\n"); !strings.Contains(notes, "db: REPLICA_PASSWORD_FILE reads a secret from the file /run/secrets/replica") {
+		t.Errorf("notes do not name the secret file:\n%s", notes)
 	}
 
 	// Determinism: the artifact must be byte-stable across generations.

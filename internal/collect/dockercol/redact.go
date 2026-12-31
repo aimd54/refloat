@@ -18,8 +18,12 @@ import (
 func Redact(s *Snapshot) {
 	for i := range s.Containers {
 		c := &s.Containers[i]
-		for j := range c.Env {
-			c.Env[j].Value = secret.RedactEnvValue(c.Env[j].Name, c.Env[j].Value)
+		mounts := mountPaths(c.Mounts)
+		for j, env := range c.Env {
+			if secret.IsSecretFileVar(env.Name) && secret.IsSecretFilePath(env.Value, mounts) {
+				continue
+			}
+			c.Env[j].Value = secret.RedactEnvValue(env.Name, env.Value)
 		}
 		c.Labels = redactMap(c.Labels)
 		c.HealthcheckTest = secret.SanitizeText(c.HealthcheckTest)
@@ -29,6 +33,17 @@ func Redact(s *Snapshot) {
 	for i := range s.Volumes {
 		s.Volumes[i].Labels = redactMap(s.Volumes[i].Labels)
 	}
+}
+
+// mountPaths lists where a container's volumes and bind mounts are.
+func mountPaths(mounts []MountInfo) []string {
+	var paths []string
+	for _, m := range mounts {
+		if m.Type == "volume" || m.Type == "bind" {
+			paths = append(paths, m.Destination)
+		}
+	}
+	return paths
 }
 
 // mysqlTools take their password attached to a short flag (-p<password>).

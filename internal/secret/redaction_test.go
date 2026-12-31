@@ -187,3 +187,62 @@ func TestServerAddresses(t *testing.T) {
 		}
 	}
 }
+
+func TestIsSecretFileVar(t *testing.T) {
+	for name, want := range map[string]bool{
+		"POSTGRES_PASSWORD_FILE": true, "MARIADB_ROOT_PASSWORD_FILE": true, "GF_SECURITY_ADMIN_PASSWORD__FILE": true,
+		"POSTGRES_PASSWORD": false, "POSTGRES_USER_FILE": false, "PASSWORD_FILE_KEY": false, "PASSWORDFILE": false,
+	} {
+		if got := IsSecretFileVar(name); got != want {
+			t.Errorf("IsSecretFileVar(%q) = %v; want %v", name, got, want)
+		}
+	}
+}
+
+func TestIsSecretFilePath(t *testing.T) {
+	mounts := []string{"/run/secrets/db_password", "/etc/app/secrets", "/", "/data/", "/custom/3f2a9c1b7d4e4f60a1b2c3d4"}
+	for _, value := range []string{
+		"/run/secrets/db_password", // the mount itself
+		"/run/secrets/api-token",   // a secret that the engine does not list as a mount
+		"/etc/app/secrets/db_password.txt",
+		"/data/keys/session.key",
+		"/custom/3f2a9c1b7d4e4f60a1b2c3d4", // recorded as a mount anyway
+	} {
+		if !IsSecretFilePath(value, mounts) {
+			t.Errorf("IsSecretFilePath(%q) = false; want true", value)
+		}
+	}
+	for _, value := range []string{
+		"", "hunter2", "/", "/hunter2", "run/secrets/db_password", "./db_password",
+		"/srv/other/db_password",            // in no mount
+		"/etc/app/secrets-old/db_password",  // a mount's name is only a prefix
+		"/etc/app/secrets/../../../hunter2", // leaves the mount
+		"/etc/app/secrets//hunter2",         // not a clean path
+		"/etc/app/secrets/",                 // a folder
+		"/run/secrets", "/run/secrets/",     // the folder of every secret
+		"/9j4AAQSkZJRgABAQ/x7Lk2pQ",           // base64 that starts with a slash
+		"/data/aB3/kq+7Yw==",                  // base64 under a mount
+		"/data/9aF3kQ7LmZ2xW8vB4nT6",          // a generated part
+		"/run/secrets/9aF3kQ7LmZ2xW8vB4nT6/x", // the same in a folder
+		"/run/secrets/abc_9aF3kQ7LmZ2xW8vB4nT6cY1dR5sE0gH2jK4p",
+		"/run/secrets/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl",
+		"/run/secrets/user:hunter2",               // credentials
+		"/run/secrets/user:hunter2@db",            //
+		"/run/secrets/db?password=hunter2",        //
+		"/run/secrets/db password",                // a space
+		"/run/secrets/db_password\nhunter2",       // a second line
+		"/run/secrets/db_password\n",              //
+		"file:///run/secrets/db_password",         // an address
+		"postgres://u:hunter2@db/run/secrets/",    //
+		"/run/secrets/a,hunter2",                  // a list
+		"$(cat /run/secrets/db_password)",         //
+		"/run/secrets/mot-de-passe-\u00e9t\u00e9", // not ASCII
+	} {
+		if IsSecretFilePath(value, mounts) {
+			t.Errorf("IsSecretFilePath(%q) = true; want false", value)
+		}
+	}
+	if IsSecretFilePath("/etc/app/secrets/db_password.txt", nil) {
+		t.Error("a path in no mount is accepted")
+	}
+}

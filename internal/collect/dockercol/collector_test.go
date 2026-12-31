@@ -203,6 +203,34 @@ func TestRedactSnapshotHealthchecks(t *testing.T) {
 	}
 }
 
+// TestRedactKeepsSecretFilePaths: only a *_FILE variable whose value is a
+// path in the container keeps it.
+func TestRedactKeepsSecretFilePaths(t *testing.T) {
+	const path = "/run/secrets/db_password"
+	bind := MountInfo{Type: "bind", Source: "/srv/app/pw.txt", Destination: "/etc/app/pw"}
+	for _, c := range []struct {
+		name, value string
+		mount       MountInfo
+		want        string
+	}{
+		{"POSTGRES_PASSWORD_FILE", path, MountInfo{}, path},
+		{"POSTGRES_PASSWORD_FILE", "/etc/app/pw", bind, "/etc/app/pw"},
+		{"POSTGRES_PASSWORD_FILE", "/etc/app/pw", MountInfo{}, secret.Redacted},
+		{"POSTGRES_PASSWORD_FILE", "/etc/app/pw", MountInfo{Type: "tmpfs", Destination: "/etc/app"}, secret.Redacted},
+		{"POSTGRES_PASSWORD_FILE", "hunter2", bind, secret.Redacted},
+		{"POSTGRES_PASSWORD_FILE", "/hunter2", bind, secret.Redacted},
+		{"POSTGRES_PASSWORD_FILE", "", bind, ""},
+		{"POSTGRES_PASSWORD", path, MountInfo{}, secret.Redacted},
+		{"DATABASE_FILE", "postgres://u:hunter2@db/app", bind, "postgres://u:" + secret.Redacted + "@db/app"},
+	} {
+		snap := &Snapshot{Containers: []ContainerInfo{{Env: []EnvVar{{Name: c.name, Value: c.value}}, Mounts: []MountInfo{c.mount}}}}
+		Redact(snap)
+		if got := snap.Containers[0].Env[0].Value; got != c.want {
+			t.Errorf("%s=%q with mount %q is recorded as %q; want %q", c.name, c.value, c.mount.Destination, got, c.want)
+		}
+	}
+}
+
 func TestCollectorRunReconciles(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

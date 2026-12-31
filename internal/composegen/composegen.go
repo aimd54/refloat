@@ -134,6 +134,9 @@ func Generate(st *store.Store, serviceID string) (*Result, error) {
 				envTemplate = append(envTemplate, k+"=")
 			} else {
 				envList = append(envList, kv)
+				if secret.IsSecretFileVar(k) {
+					res.Notes = append(res.Notes, fmt.Sprintf("%s: %s reads a secret from the file %s, whose content is never stored by refloat", name, k, v))
+				}
 			}
 		}
 		sort.Strings(envList)

@@ -423,3 +423,31 @@ func TestTwoRepositories(t *testing.T) {
 		t.Errorf("the shared cache is still there: %v", err)
 	}
 }
+
+func TestDropS3Keys(t *testing.T) {
+	// Written by `kopia repository connect s3` 0.23.1, trimmed.
+	const config = `{"storage": {"type": "s3", "config": {"bucket": "lab", "endpoint": "s3.internal",
+"accessKeyID": "AKIDEXAMPLE", "secretAccessKey": "example-secret", "sessionToken": "example-token"}},
+"caching": {"maxCacheSize": 1000000}, "readonly": true}`
+	name := filepath.Join(t.TempDir(), "repo.config")
+	if err := os.WriteFile(name, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := dropS3Keys(name); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"AKIDEXAMPLE", "example-secret", "example-token"} {
+		if strings.Contains(string(raw), gone) {
+			t.Errorf("the configuration still holds %s", gone)
+		}
+	}
+	for _, kept := range []string{`"bucket":"lab"`, `"endpoint":"s3.internal"`, `"maxCacheSize":1000000`, `"readonly":true`} {
+		if !strings.Contains(string(raw), kept) {
+			t.Errorf("the configuration lost %s: %s", kept, raw)
+		}
+	}
+}

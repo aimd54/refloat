@@ -179,6 +179,11 @@ func (r *Runner) connect(ctx context.Context, repo backup.Repo) error {
 	if _, err := r.exec(ctx, repo, args...); err != nil {
 		return err
 	}
+	if st.Type == "s3" {
+		if err := dropS3Keys(r.configFile(repo)); err != nil {
+			return err
+		}
+	}
 	r.mu.Lock()
 	if r.connected == nil {
 		r.connected = map[string]bool{}
@@ -186,6 +191,39 @@ func (r *Runner) connect(ctx context.Context, repo backup.Repo) error {
 	r.connected[repo.URI] = true
 	r.mu.Unlock()
 	return nil
+}
+
+// dropS3Keys empties the S3 credentials that "kopia repository connect"
+// writes to its configuration, whatever --no-persist-credentials says. kopia
+// then takes them from the environment of each command.
+func dropS3Keys(name string) error {
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		return err
+	}
+	var cfg, storage, s3 map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return fmt.Errorf("parse the kopia configuration: %w", err)
+	}
+	if err := json.Unmarshal(cfg["storage"], &storage); err != nil {
+		return fmt.Errorf("parse the storage of the kopia configuration: %w", err)
+	}
+	if err := json.Unmarshal(storage["config"], &s3); err != nil {
+		return fmt.Errorf("parse the S3 storage of the kopia configuration: %w", err)
+	}
+	for _, key := range []string{"accessKeyID", "secretAccessKey", "sessionToken"} {
+		s3[key] = json.RawMessage(`""`)
+	}
+	if storage["config"], err = json.Marshal(s3); err != nil {
+		return err
+	}
+	if cfg["storage"], err = json.Marshal(storage); err != nil {
+		return err
+	}
+	if raw, err = json.Marshal(cfg); err != nil {
+		return err
+	}
+	return os.WriteFile(name, raw, 0o600)
 }
 
 // entry is one entry of a kopia directory object. Mode holds the bits of

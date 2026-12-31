@@ -189,7 +189,8 @@ the drill-plane note in [security-two-plane.md](security-two-plane.md).
   registry on the drill-box beforehand. An image without a digest, such as
   one built on the Refloat host, is never sent either: load it on the
   drill-box under the same tag, or the drill fails with `start_failure`
-  and "no digest observed".
+  and "no digest observed", and names the runner whose engine lacks the
+  image.
 
 ### When the drill-box cannot be reached
 

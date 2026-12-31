@@ -1411,8 +1411,8 @@ func tarRewrite(src io.Reader, prefix string, quota int64) (io.Reader, *tarCount
 }
 
 // ensureL4Images pulls every pinned image the plan needs. Containers
-// observed without a digest may use a locally present image by tag:
-// drills never pull by tag.
+// observed without a digest may use an image that the runner's engine has
+// under the tag: drills never pull by tag.
 func (e *Engine) ensureL4Images(ctx context.Context, docker *DockerRunner, plan *l4Plan, utilityImage string, rc *runContext) error {
 	if err := docker.EnsureImage(ctx, utilityImage); err != nil {
 		return failf(FailStart, "pull utility image: %v", err)
@@ -1435,9 +1435,9 @@ func (e *Engine) ensureL4Images(ctx context.Context, docker *DockerRunner, plan 
 		}
 		if !docker.ImagePresent(ctx, ref) {
 			return failf(FailStart,
-				"%s: no digest observed and image %s is not present locally, and drills never pull by tag", ct.Name, ref)
+				"%s: no digest observed, and image %s is not present on %s: load it there under this tag, drills never pull by tag", ct.Name, ref, docker.engine())
 		}
-		rc.evidence.Step("image", "no digest observed; using local image by tag", fmt.Sprintf("%s: %s", ct.Name, ref), nil)
+		rc.evidence.Step("image", "no digest observed; using the image by tag", fmt.Sprintf("%s: %s, present on %s", ct.Name, ref, docker.engine()), nil)
 	}
 	return nil
 }

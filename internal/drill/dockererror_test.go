@@ -5,6 +5,7 @@ package drill
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -58,6 +59,46 @@ func TestUnreachableRunnerIsNamed(t *testing.T) {
 				t.Errorf("the run shows the password: %s", run.Summary)
 			}
 		})
+	}
+}
+
+// taggedImages serves an engine that has the images pinned by digest only.
+func taggedImages(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Api-Version", "1.47")
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/_ping") {
+			return
+		}
+		if !strings.Contains(r.URL.Path, "@sha256:") {
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "No such image"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "sha256:aa"})
+	}))
+	t.Cleanup(srv.Close)
+	return "tcp://" + srv.Listener.Addr().String()
+}
+
+func TestImageAbsentFromRunnerNamesItsEngine(t *testing.T) {
+	host := taggedImages(t)
+	docker, err := NewDockerRunner(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer docker.Close()
+	docker.name = "drill-box"
+	plan := &l4Plan{Containers: []l4Container{{Name: "web", Image: "registry.internal/web:1"}}}
+	err = (&Engine{}).ensureL4Images(context.Background(), docker, plan, DefaultUtilityImage, &runContext{})
+	if Classify(err) != FailStart {
+		t.Fatalf("ensureL4Images = %v; want %s", err, FailStart)
+	}
+	for _, want := range []string{"registry.internal/web:1", `the Docker engine of runner "drill-box" (` + host + ")", "never pull by tag"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
 	}
 }
 

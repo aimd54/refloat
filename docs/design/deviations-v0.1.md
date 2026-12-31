@@ -29,3 +29,5 @@ Decisions made while implementing [the design document](design-v0.1.md) where it
 **D13: withdrawn.**
 
 **D14: AGPL-3.0-only instead of Apache-2.0.** The design chose Apache-2.0 because the CNCF Sandbox requires it. The Sandbox plan is dropped in favour of commercial licences, so Refloat moves to AGPL-3.0-only, and the probe specs in `probes/` stay under Apache-2.0. Only `probes/` takes outside contributions for now. The record is [ADR-0005](../adr/0005-agpl-for-refloat-apache-for-probes.md).
+
+**D15: Kubernetes starts as a read-only report.** The design describes a `kubernetes` collector with first-class CloudNativePG support, and drills as Jobs through `runner-k8s`. What is proposed instead reads one namespace with `get` and `list` rights, takes Longhorn as the first backup source, and restores nothing. Drills in a cluster need a separate decision. The proposal is [ADR-0007](../adr/0007-read-only-recovery-report-for-kubernetes-longhorn-first.md); none of it is built.

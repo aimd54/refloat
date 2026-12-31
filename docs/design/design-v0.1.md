@@ -4,7 +4,7 @@
 **Version:** v0.1, draft for review
 **Date:** July 2026
 **Target license:** Apache-2.0 (superseded: AGPL-3.0-only, see [D14](deviations-v0.1.md))
-**Audience:** self-hosters running Docker Compose (the Kubernetes and Proxmox support described below is not built; see [Roadmap](#roadmap))
+**Audience:** self-hosters running Docker Compose (the Kubernetes and Proxmox support described below is not built; a read-only report for Kubernetes is proposed; see [Roadmap](#roadmap))
 
 > **One-liner:** Refloat rehearses a homelab migration: it rebuilds a running Docker Compose stack from its backups in a sandbox, on another box if you name one, checks that it answers, and lists what a real restore would still be missing. The same engine runs as a service that documents the lab, repeats the drills on a schedule and keeps the evidence.
 
@@ -58,7 +58,7 @@ The two pillars reinforce each other and set the project apart: **drills need th
 
 - **G1: Fifteen minutes to first value.** One container, pointed at a Docker socket and a restic repo, produces a live inventory and a first exportable runbook in under 15 minutes, on hardware as small as a Raspberry Pi 4 or N100 mini-PC.
 - **G2: Verified documentation.** Every restore instruction in the runbook is generated from observed state and stamped with the date and duration of its last successful automated execution. The tagline capability: *a runbook whose commands are CI-tested.*
-- **G3: Compose-first, Kubernetes-equal.** Docker/Compose users are the majority and get a first-class experience; Kubernetes (including K3s + GitOps setups) is a peer, not an afterthought. Proxmox and bare-metal hosts are visible layers of the same graph. Only the Compose half is built ([Roadmap](#roadmap)).
+- **G3: Compose-first, Kubernetes-equal.** Docker/Compose users are the majority and get a first-class experience; Kubernetes (including K3s + GitOps setups) is a peer, not an afterthought. Proxmox and bare-metal hosts are visible layers of the same graph. Only the Compose half is built; for Kubernetes, a read-only report is proposed ([Roadmap](#roadmap)).
 - **G4: Measured recovery objectives.** RPO is measured from backup repositories (age of the newest relevant snapshot), RTO is measured by actually performing restores. Both are numbers with evidence, not estimates.
 - **G5: Everything exports.** Markdown, HTML, printable PDF, JSON graph, Mermaid/D2 diagrams. The disaster scenario assumes Refloat itself is down; its output must be useful as plain files on a shelf.
 - **G6: Safe by architecture.** Zero write access to production infrastructure, enforced by the credential model, not by promises (see [The two-plane security model](#the-two-plane-security-model)).
@@ -338,7 +338,9 @@ Progress is tracked in [milestones.md](../milestones.md).
 
 **Migration rehearsal (built, current focus).** The recovery closure report, `refloat rehearse`, and an unattended [trial on real apps](../../examples/l4-trial/README.md). The trial has run with the sandbox on the app's own Docker engine and on a second machine across a network.
 
-**Withdrawn.** The earlier plans for v0.3, v0.4 and v1.0 no longer stand: Kubernetes, Proxmox, UniFi and NUT collectors with a Kubernetes runner; the what-if simulator, desired-vs-running drift, OIDC, D2 exports and French localization; the target of 30 probe specs and the CNCF application (see [D14](deviations-v0.1.md)). Other sections of this document still describe some of these as part of the original design; none is built or scheduled.
+**Kubernetes report (proposed, not built).** A read-only report on one namespace: the newest completed backup of each claim, with Longhorn as the first backup source, and the Secrets and ConfigMaps that no volume backup holds. It restores nothing and proves no restore. See [ADR-0007](../adr/0007-read-only-recovery-report-for-kubernetes-longhorn-first.md) and [D15](deviations-v0.1.md).
+
+**Withdrawn.** The earlier plans for v0.3, v0.4 and v1.0 no longer stand: the resident Kubernetes collector and the Kubernetes runner; Proxmox, UniFi and NUT collectors; the what-if simulator, desired-vs-running drift, OIDC, D2 exports and French localization; the target of 30 probe specs and the CNCF application (see [D14](deviations-v0.1.md)). Other sections of this document still describe some of these as part of the original design; none is built or scheduled.
 
 **Explicitly deferred:** eBPF/conntrack traffic inference, HA deployments, resident agents, multi-tenancy, any SaaS component.
 

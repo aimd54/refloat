@@ -19,4 +19,5 @@ from the v0.1 design in
 | [0004](0004-one-shot-rehearse-command-on-the-server-code-paths.md) | A one-shot rehearse command on the server's code paths | accepted |
 | [0005](0005-agpl-for-refloat-apache-for-probes.md) | AGPL-3.0-only for Refloat, Apache-2.0 for probe specs | accepted |
 | [0006](0006-second-password-for-mariadb-and-mysql-inside-the-l4-sandbox.md) | A second password for MariaDB and MySQL inside the L4 sandbox | accepted |
+| [0007](0007-read-only-recovery-report-for-kubernetes-longhorn-first.md) | A read-only recovery report for Kubernetes, on Longhorn first | accepted |
 | [0008](0008-placeholder-files-for-secrets-that-containers-read-from-a-file.md) | Placeholder files for secrets that containers read from a file | accepted |

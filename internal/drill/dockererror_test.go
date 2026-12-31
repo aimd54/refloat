@@ -4,6 +4,9 @@
 package drill
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -53,6 +56,76 @@ func TestUnreachableRunnerIsNamed(t *testing.T) {
 			wantFailure(t, run, FailStart, `runner "drill-box"`, tc.want)
 			if strings.Contains(run.Summary+bundleText(t, &run, "transcript.jsonl"), "box-password") {
 				t.Errorf("the run shows the password: %s", run.Summary)
+			}
+		})
+	}
+}
+
+// refusingProxy answers like docs/socket-proxy.md's proxy when it refuses
+// the calls whose method and path contain refused, and like Docker otherwise.
+func refusingProxy(t *testing.T, refused string) *DockerRunner {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Method+" "+r.URL.Path, refused) {
+			w.Header().Set("Content-Type", "text/html")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte("<html><body><h1>403 Forbidden</h1>\nRequest forbidden by administrative rules.\n</body></html>\n"))
+			return
+		}
+		w.Header().Set("Api-Version", "1.47")
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"authorization denied by plugin"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"Id":"` + strings.Repeat("ab", 32) + `"}`))
+	}))
+	t.Cleanup(srv.Close)
+	docker, err := NewDockerRunner("tcp://" + srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { docker.Close() })
+	docker.name = "drill-box"
+	return docker
+}
+
+func TestProxyRefusalNamesTheCall(t *testing.T) {
+	ctx, id := context.Background(), strings.Repeat("ab", 32)
+	for _, tc := range []struct {
+		refused, want string
+		call          func(*DockerRunner) error
+	}{
+		{"/networks/create", "POST /networks/create", func(r *DockerRunner) error {
+			_, err := r.CreateNetwork(ctx, DrillPrefix+"net")
+			return err
+		}},
+		{"/archive", "PUT /containers/{id}/archive", func(r *DockerRunner) error {
+			return r.CopyTarTo(ctx, id, "/", strings.NewReader("tar"))
+		}},
+		{"/exec/", "POST /exec/{id}/start", func(r *DockerRunner) error {
+			_, _, err := r.Exec(ctx, id, []string{"true"}, nil, nil)
+			return err
+		}},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			docker := refusingProxy(t, tc.refused)
+			err := tc.call(docker)
+			if err == nil {
+				t.Fatal("the refused call succeeded")
+			}
+			for _, want := range []string{"refuses the call " + tc.want + " ", `runner "drill-box"`, "docs/socket-proxy.md"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error lacks %q: %v", want, err)
+				}
+			}
+			if strings.Contains(err.Error(), "<html>") {
+				t.Errorf("error holds the proxy's page: %v", err)
+			}
+			// Docker's own refusal keeps its message.
+			if err := docker.RemoveNetwork(ctx, DrillPrefix+"net"); err == nil || !strings.Contains(err.Error(), "authorization denied by plugin") {
+				t.Errorf("RemoveNetwork = %v; want Docker's message", err)
 			}
 		})
 	}

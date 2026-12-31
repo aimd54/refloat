@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -40,8 +41,9 @@ const (
 // collector (drill.docker_host setting; same-socket is the documented
 // lower-isolation default).
 type DockerRunner struct {
-	cli  *client.Client
-	name string // the runner's name in the settings, if any
+	cli     *client.Client
+	name    string                 // the runner's name in the settings, if any
+	refused atomic.Pointer[string] // see noteRefusal
 }
 
 func NewDockerRunner(host string) (*DockerRunner, error) {
@@ -55,11 +57,13 @@ func NewDockerRunner(host string) (*DockerRunner, error) {
 }
 
 func newDockerRunner(opts ...client.Opt) (*DockerRunner, error) {
-	cli, err := client.New(opts...)
+	r := &DockerRunner{}
+	cli, err := client.New(append(opts, client.WithHTTPResponseHook(r.noteRefusal))...)
 	if err != nil {
 		return nil, &dockerError{text: secret.SanitizeValue(err.Error()), err: err}
 	}
-	return &DockerRunner{cli: cli}, nil
+	r.cli = cli
+	return r, nil
 }
 
 // NewDockerRunnerTLS connects to a tcp:// host over TLS. certDir holds

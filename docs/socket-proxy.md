@@ -61,8 +61,8 @@ compose):
 
 Recent `linuxserver/socket-proxy` images refuse the archive and logs
 calls unless `ALLOW_ARCHIVE` and `ALLOW_LOGS` are set; older ones ignore
-both. A drill that lacks a permission quotes the proxy: `403 Forbidden`,
-"Request forbidden by administrative rules".
+both. A drill that lacks a permission names the call that the proxy
+refused, for example `refuses the call POST /networks/create`.
 
 | Refused | What the drill does |
 |---|---|

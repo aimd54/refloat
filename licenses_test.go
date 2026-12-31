@@ -37,7 +37,7 @@ func headerExempt(name string) bool {
 		}
 	}
 	switch path.Ext(name) {
-	case ".md", ".json", ".jsonl", ".csv", ".svg", ".png":
+	case ".md", ".json", ".jsonl", ".csv", ".svg", ".png", ".gif":
 		return true
 	}
 	switch path.Base(name) {

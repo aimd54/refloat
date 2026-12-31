@@ -1,0 +1,438 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The namespace "photos" and Longhorn's records of its volumes. The Longhorn
+# objects have the fields of longhorn-manager v1.12.2, files backup.go,
+# backuptarget.go and volume.go in k8s/pkg/apis/longhorn/v1beta2. Values
+# that must never be printed contain "hunter2".
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: photos
+spec:
+  selector:
+    matchLabels: {app: web}
+  template:
+    metadata:
+      labels: {app: web}
+    spec:
+      imagePullSecrets:
+        - name: registry-login
+      initContainers:
+        - name: migrate
+          image: registry.internal/photos/web:1.0
+          env:
+            - name: MIGRATE_AS
+              valueFrom:
+                secretKeyRef: {name: migration, key: role}
+      containers:
+        - name: web
+          image: registry.internal/photos/web:1.0
+          command: [serve]
+          args: [--admin-password, hunter2-argument]
+          envFrom:
+            - secretRef: {name: web-env}
+            - configMapRef: {name: web-config}
+          env:
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: db-login, key: password}
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef: {name: db-login, key: username}
+            - name: THEME
+              valueFrom:
+                configMapKeyRef: {name: web-theme, key: name}
+            - name: SMTP_PASSWORD
+              value: hunter2-variable
+            - name: CACHE_URL
+              value: redis://:hunter2-address@cache:6379/0
+            - name: DATABASE_URL
+              value: postgres://$(DB_USER):$(DB_PASSWORD)@db/photos
+            - name: OAUTH_SECRET_FILE
+              value: /run/secrets/oauth
+            - name: TZ
+              value: Etc/UTC
+          volumeMounts:
+            - {name: library, mountPath: /library}
+      volumes:
+        - name: library
+          persistentVolumeClaim: {claimName: library}
+        - name: thumbs
+          persistentVolumeClaim: {claimName: thumbs}
+        - name: tls
+          secret:
+            secretName: web-tls
+            items:
+              - {key: tls.key, path: tls.key}
+        - name: files
+          configMap: {name: web-files}
+        - name: mixed
+          projected:
+            sources:
+              - secret:
+                  name: signing
+                  items:
+                    - {key: private.pem, path: private.pem}
+              - configMap: {name: flags}
+              - configMap: {name: kube-root-ca.crt}
+        - name: import
+          hostPath: {path: /srv/import}
+        - name: scratch
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: db
+  namespace: photos
+spec:
+  serviceName: db
+  replicas: 0
+  selector:
+    matchLabels: {app: db}
+  template:
+    metadata:
+      labels: {app: db}
+    spec:
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:18-alpine
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: ""
+        resources:
+          requests: {storage: 1Gi}
+---
+# A pod of the Deployment, with a container an admission webhook added.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: web-5d9c7b6f4-x2x7k
+  namespace: photos
+  labels: {app: web, pod-template-hash: 5d9c7b6f4}
+  ownerReferences:
+    - {apiVersion: apps/v1, kind: ReplicaSet, name: web-5d9c7b6f4, uid: 7a0c3a52-54a5-4c1c-9d60-000000000001, controller: true}
+spec:
+  containers:
+    - name: injected
+      image: registry.internal/sidecar:1.0
+      envFrom:
+        - secretRef: {name: sidecar}
+  volumes:
+    - name: library
+      persistentVolumeClaim: {claimName: library}
+---
+# A pod that an operator runs. No Deployment or StatefulSet names its claim.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: people-1
+  namespace: photos
+  ownerReferences:
+    - {apiVersion: postgresql.cnpg.io/v1, kind: Cluster, name: people, uid: 7a0c3a52-54a5-4c1c-9d60-000000000002, controller: true}
+spec:
+  containers:
+    - name: postgres
+      image: ghcr.io/cloudnative-pg/postgresql:18@sha256:0000000000000000000000000000000000000000000000000000000000000000
+  volumes:
+    - name: pgdata
+      persistentVolumeClaim: {claimName: people-1}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: library
+  namespace: photos
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: pvc-1f0e
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pvc-1f0e
+spec:
+  accessModes: [ReadWriteOnce]
+  capacity: {storage: 1Gi}
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: {namespace: photos, name: library}
+  csi:
+    driver: driver.longhorn.io
+    fsType: ext4
+    volumeHandle: pvc-1f0e
+---
+apiVersion: longhorn.io/v1beta2
+kind: Volume
+metadata:
+  name: pvc-1f0e
+  namespace: longhorn-system
+spec:
+  backupTargetName: default
+  size: "1073741824"
+  numberOfReplicas: 2
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: thumbs
+  namespace: photos
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: pvc-2f0e
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pvc-2f0e
+spec:
+  accessModes: [ReadWriteOnce]
+  capacity: {storage: 1Gi}
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: {namespace: photos, name: thumbs}
+  csi:
+    driver: driver.longhorn.io
+    fsType: ext4
+    volumeHandle: pvc-2f0e
+---
+apiVersion: longhorn.io/v1beta2
+kind: Volume
+metadata:
+  name: pvc-2f0e
+  namespace: longhorn-system
+spec:
+  backupTargetName: default
+  size: "1073741824"
+  numberOfReplicas: 2
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-db-0
+  namespace: photos
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: pvc-3f0e
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pvc-3f0e
+spec:
+  accessModes: [ReadWriteOnce]
+  capacity: {storage: 1Gi}
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: {namespace: photos, name: data-db-0}
+  csi:
+    driver: driver.longhorn.io
+    fsType: ext4
+    volumeHandle: pvc-3f0e
+---
+apiVersion: longhorn.io/v1beta2
+kind: Volume
+metadata:
+  name: pvc-3f0e
+  namespace: longhorn-system
+spec:
+  backupTargetName: default
+  size: "1073741824"
+  numberOfReplicas: 2
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: people-1
+  namespace: photos
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: pvc-4f0e
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pvc-4f0e
+spec:
+  accessModes: [ReadWriteOnce]
+  capacity: {storage: 1Gi}
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: {namespace: photos, name: people-1}
+  csi:
+    driver: driver.longhorn.io
+    fsType: ext4
+    volumeHandle: pvc-4f0e
+---
+apiVersion: longhorn.io/v1beta2
+kind: Volume
+metadata:
+  name: pvc-4f0e
+  namespace: longhorn-system
+spec:
+  backupTargetName: default
+  size: "1073741824"
+  numberOfReplicas: 2
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: old-exports
+  namespace: photos
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: ""
+  volumeName: pvc-5f0e
+  resources:
+    requests: {storage: 1Gi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pvc-5f0e
+spec:
+  accessModes: [ReadWriteOnce]
+  capacity: {storage: 1Gi}
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: {namespace: photos, name: old-exports}
+  csi:
+    driver: driver.longhorn.io
+    fsType: ext4
+    volumeHandle: pvc-5f0e
+---
+apiVersion: longhorn.io/v1beta2
+kind: Volume
+metadata:
+  name: pvc-5f0e
+  namespace: longhorn-system
+spec:
+  backupTargetName: default
+  size: "1073741824"
+  numberOfReplicas: 2
+---
+apiVersion: longhorn.io/v1beta2
+kind: Backup
+metadata:
+  name: backup-a1
+  namespace: longhorn-system
+  labels: {backup-target: default, backup-volume: pvc-1f0e}
+spec:
+  snapshotName: snap-backup-a1
+  backupMode: incremental
+  backupBlockSize: "2097152"
+status:
+  state: Completed
+  snapshotCreatedAt: "2026-12-29T19:00:04Z"
+  backupCreatedAt: "2026-12-30T21:30:00Z"
+  backupTargetName: default
+  volumeName: pvc-1f0e
+  volumeSize: "1073741824"
+  size: "419430400"
+---
+apiVersion: longhorn.io/v1beta2
+kind: Backup
+metadata:
+  name: backup-a2
+  namespace: longhorn-system
+  labels: {backup-target: default, backup-volume: pvc-1f0e}
+spec:
+  snapshotName: snap-backup-a2
+  backupMode: incremental
+  backupBlockSize: "2097152"
+status:
+  state: Completed
+  snapshotCreatedAt: "2026-12-30T19:00:04Z"
+  backupCreatedAt: "2026-12-30T19:02:10Z"
+  backupTargetName: default
+  volumeName: pvc-1f0e
+  volumeSize: "1073741824"
+  size: "524288000"
+---
+apiVersion: longhorn.io/v1beta2
+kind: Backup
+metadata:
+  name: backup-a3
+  namespace: longhorn-system
+  labels: {backup-target: default, backup-volume: pvc-1f0e}
+spec:
+  snapshotName: snap-backup-a3
+  backupMode: incremental
+  backupBlockSize: "2097152"
+status:
+  state: InProgress
+  snapshotCreatedAt: "2026-12-31T11:59:00Z"
+---
+apiVersion: longhorn.io/v1beta2
+kind: Backup
+metadata:
+  name: backup-b1
+  namespace: longhorn-system
+  labels: {backup-target: default, backup-volume: pvc-2f0e}
+spec:
+  snapshotName: snap-backup-b1
+  backupMode: incremental
+  backupBlockSize: "2097152"
+status:
+  state: Error
+  snapshotCreatedAt: "2026-12-30T19:00:05Z"
+  error: "failed to upload: no space left on device"
+---
+apiVersion: longhorn.io/v1beta2
+kind: Backup
+metadata:
+  name: backup-c1
+  namespace: longhorn-system
+  labels: {backup-target: default, backup-volume: pvc-3f0e}
+spec:
+  snapshotName: snap-backup-c1
+  backupMode: incremental
+  backupBlockSize: "2097152"
+status:
+  state: Completed
+  snapshotCreatedAt: "2026-12-30T19:00:06Z"
+---
+apiVersion: longhorn.io/v1beta2
+kind: Backup
+metadata:
+  name: backup-d1
+  namespace: longhorn-system
+  labels: {backup-target: default, backup-volume: pvc-4f0e}
+spec:
+  snapshotName: snap-backup-d1
+  backupMode: incremental
+  backupBlockSize: "2097152"
+status:
+  state: Completed
+  snapshotCreatedAt: "2026-12-30T19:00:07Z"
+  backupCreatedAt: "2026-12-30T19:01:00Z"
+  backupTargetName: default
+  volumeName: pvc-4f0e
+  volumeSize: "1073741824"
+  size: "2147483648"
+---
+apiVersion: longhorn.io/v1beta2
+kind: BackupTarget
+metadata:
+  name: default
+  namespace: longhorn-system
+spec:
+  backupTargetURL: nfs://backup.internal:/longhorn
+  credentialSecret: ""
+  pollInterval: 5m0s
+status:
+  available: true
+  lastSyncedAt: "2026-12-31T11:58:00Z"

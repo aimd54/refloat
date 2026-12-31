@@ -1,0 +1,95 @@
+# Copyright The Refloat Authors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Example: the permissions of `refloat kube-report` on the namespace
+# "photos", for a service account named refloat-report. They allow get and
+# list, and no access to Secrets or ConfigMaps. Replace "photos" with your
+# namespace, and "longhorn-system" if Longhorn is installed elsewhere.
+# To report on another namespace, add the first Role and its binding there.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: refloat
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: refloat-report
+  namespace: refloat
+---
+# The workloads and their claims. A manifest can hold secrets written in
+# it, and these rights can read it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: refloat-report
+  namespace: photos
+rules:
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims, pods]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: refloat-report
+  namespace: photos
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: refloat-report
+subjects:
+  - kind: ServiceAccount
+    name: refloat-report
+    namespace: refloat
+---
+# Longhorn's records.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: refloat-report
+  namespace: longhorn-system
+rules:
+  - apiGroups: [longhorn.io]
+    resources: [backups, backuptargets, volumes]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: refloat-report
+  namespace: longhorn-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: refloat-report
+subjects:
+  - kind: ServiceAccount
+    name: refloat-report
+    namespace: refloat
+---
+# Persistent volumes belong to no namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: refloat-report
+rules:
+  - apiGroups: [""]
+    resources: [persistentvolumes]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: refloat-report
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: refloat-report
+subjects:
+  - kind: ServiceAccount
+    name: refloat-report
+    namespace: refloat

@@ -62,6 +62,31 @@ type Snapshot struct {
 	Hostname string           `json:"hostname"`
 	Tags     []string         `json:"tags"`
 	Summary  *SnapshotSummary `json:"summary,omitempty"`
+	// Unfinished marks what the tool saved of a backup before it ended. It
+	// lacks files, so it never counts as a backup.
+	Unfinished bool `json:"unfinished,omitempty"`
+}
+
+// Finished returns the snapshots of backups that ran to their end, and how
+// many unfinished ones have no newer finished snapshot of the same paths.
+func Finished(snaps []Snapshot) (finished []Snapshot, unfinished int) {
+	source := func(s Snapshot) string { return s.Hostname + "\x00" + strings.Join(s.Paths, "\x00") }
+	newest := map[string]time.Time{}
+	for _, s := range snaps {
+		if s.Unfinished {
+			continue
+		}
+		finished = append(finished, s)
+		if s.Time.After(newest[source(s)]) {
+			newest[source(s)] = s.Time
+		}
+	}
+	for _, s := range snaps {
+		if s.Unfinished && s.Time.After(newest[source(s)]) {
+			unfinished++
+		}
+	}
+	return finished, unfinished
 }
 
 type SnapshotSummary struct {

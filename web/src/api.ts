@@ -162,6 +162,8 @@ export interface RepoStatus {
   snapshots?: number;
   /** Only the newest snapshots were counted. */
   partial?: boolean;
+  /** Snapshots of interrupted backups, newer than the last full one of the same paths. */
+  unfinished?: number;
 }
 
 /** How to show a repository's address: masked, never with credentials. */

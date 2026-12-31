@@ -59,6 +59,13 @@ describe("repoStatusView", () => {
     expect(detail(1)).toBe("1 snapshot");
     expect(detail(50, true)).toBe("50 snapshots or more");
   });
+
+  it("tells when the newest backups did not finish", () => {
+    const detail = (snapshots: number, unfinished: number) => repoStatusView({ state: "ok", snapshots, unfinished }).detail;
+    expect(detail(12, 2)).toBe("12 snapshots; the 2 newest backups are unfinished and not counted");
+    expect(detail(0, 1)).toBe("no full snapshot; the newest backup is unfinished and not counted");
+    expect(detail(12, 0)).toBe("12 snapshots");
+  });
 });
 
 describe("refreshing the list", () => {

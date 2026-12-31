@@ -253,8 +253,9 @@ type manifest struct {
 		Host string `json:"host"`
 		Path string `json:"path"`
 	} `json:"source"`
-	StartTime time.Time `json:"startTime"`
-	RootEntry struct {
+	StartTime  time.Time `json:"startTime"`
+	Incomplete string    `json:"incomplete"` // why kopia stopped early; empty for a full snapshot
+	RootEntry  struct {
 		entry
 		Obj  string `json:"obj"`
 		Summ struct {
@@ -299,7 +300,8 @@ func parseSnapshots(raw []byte) ([]backup.Snapshot, map[string]root, error) {
 		snaps = append(snaps, backup.Snapshot{
 			ID: m.ID, ShortID: short, Time: m.StartTime,
 			Paths: []string{m.Source.Path}, Hostname: m.Source.Host, Tags: tags,
-			Summary: &backup.SnapshotSummary{TotalFilesProcessed: m.RootEntry.Summ.Files, TotalBytesProcessed: m.RootEntry.Summ.Size},
+			Unfinished: m.Incomplete != "",
+			Summary:    &backup.SnapshotSummary{TotalFilesProcessed: m.RootEntry.Summ.Files, TotalBytesProcessed: m.RootEntry.Summ.Size},
 		})
 	}
 	return snaps, roots, nil
@@ -323,12 +325,13 @@ func (r *Runner) Snapshots(ctx context.Context, repo backup.Repo) ([]backup.Snap
 	return snaps, nil
 }
 
-// Stats sums the newest snapshot of every backed-up path.
+// Stats sums the newest finished snapshot of every backed-up path.
 func (r *Runner) Stats(ctx context.Context, repo backup.Repo) (*backup.RepoStats, error) {
 	snaps, err := r.Snapshots(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
+	snaps, _ = backup.Finished(snaps)
 	newest := map[string]backup.Snapshot{}
 	for _, s := range snaps {
 		key := s.Hostname + ":" + s.Paths[0]

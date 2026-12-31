@@ -189,8 +189,9 @@ func (c *Collector) readRepo(ctx context.Context, row store.BackupRepo) (int, in
 	if err != nil {
 		return fail(n, e, err)
 	}
+	finished, unfinished := backup.Finished(snaps)
 	return n, e, store.RepoStatus{
-		OK: true, Snapshots: len(snaps),
+		OK: true, Snapshots: len(finished), Unfinished: unfinished,
 		Partial: kindOf(row) == backup.KindBorg && len(snaps) >= borg.History,
 	}, nil
 }
@@ -204,13 +205,15 @@ func (c *Collector) collectRepo(ctx context.Context, runner backup.Lister, row s
 }
 
 // record puts a repository's snapshot list, read from began on, into the
-// graph, and drops what the list no longer holds. A list older than the
+// graph, and drops what the list no longer holds. Unfinished snapshots stay
+// out of the graph, hence out of RPO and drills. A list older than the
 // recorded one is not written. stats may be nil.
-func (c *Collector) record(row store.BackupRepo, began time.Time, snaps []backup.Snapshot, stats *backup.RepoStats) (int, int, error) {
-	sort.Slice(snaps, func(i, j int) bool { return snaps[i].Time.After(snaps[j].Time) })
+func (c *Collector) record(row store.BackupRepo, began time.Time, listed []backup.Snapshot, stats *backup.RepoStats) (int, int, error) {
+	sort.Slice(listed, func(i, j int) bool { return listed[i].Time.After(listed[j].Time) })
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	snaps, _ := backup.Finished(listed)
 	if began.Before(c.recorded[row.ID]) {
 		n := len(recent(snaps))
 		return n + 1, n, nil
@@ -276,7 +279,7 @@ func (c *Collector) record(row store.BackupRepo, began time.Time, snaps []backup
 
 	payload, err := json.Marshal(map[string]any{
 		"uri":       displayURI,
-		"snapshots": snaps,
+		"snapshots": listed,
 		"stats":     stats,
 	})
 	if err != nil {

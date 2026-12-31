@@ -18,7 +18,7 @@ export interface RepoStatusView {
 export function repoStatusView(s: RepoStatus): RepoStatusView {
   switch (s.state) {
     case "ok":
-      return { state: "ok", label: "Readable", detail: snapshotCount(s), action: "Check again" };
+      return { state: "ok", label: "Readable", detail: snapshotDetail(s), action: "Check again" };
     case "failed":
       return { state: "failed", label: "Could not be read", detail: "", action: "Try again" };
     case "pending":
@@ -26,6 +26,12 @@ export function repoStatusView(s: RepoStatus): RepoStatusView {
     default:
       return { state: "unknown", label: "Not checked yet", detail: "", action: "Check now" };
   }
+}
+
+function snapshotDetail(s: RepoStatus): string {
+  if (!s.unfinished) return snapshotCount(s);
+  const last = s.unfinished === 1 ? "the newest backup is" : `the ${s.unfinished} newest backups are`;
+  return `${s.snapshots ? snapshotCount(s) : "no full snapshot"}; ${last} unfinished and not counted`;
 }
 
 function snapshotCount(s: RepoStatus): string {

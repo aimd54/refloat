@@ -30,6 +30,8 @@ type repoStatus struct {
 	Error     string `json:"error,omitempty"`
 	Snapshots *int   `json:"snapshots,omitempty"`
 	Partial   bool   `json:"partial,omitempty"`
+	// Unfinished counts partial snapshots newer than the last full one.
+	Unfinished int `json:"unfinished,omitempty"`
 }
 
 // backupCollector inventories every repository, whatever its kind.
@@ -57,7 +59,7 @@ func (s *Server) toRepoResponse(r store.BackupRepo) (repoResponse, error) {
 	case last.CheckedAt == "":
 		resp.Status.State = "unchecked"
 	case last.OK:
-		resp.Status = repoStatus{State: "ok", CheckedAt: last.CheckedAt, Snapshots: &last.Snapshots, Partial: last.Partial}
+		resp.Status = repoStatus{State: "ok", CheckedAt: last.CheckedAt, Snapshots: &last.Snapshots, Partial: last.Partial, Unfinished: last.Unfinished}
 	default:
 		resp.Status = repoStatus{State: "failed", CheckedAt: last.CheckedAt, Error: last.Error}
 	}

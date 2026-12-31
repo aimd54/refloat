@@ -179,6 +179,13 @@ later work.
   The `k...` ID of its contents is not used, since every snapshot with
   the same contents has the same one. A borg archive is named by its
   archive name.
+- **Unfinished backups.** kopia saves a partial snapshot when a backup is
+  interrupted, reaches `--upload-limit-mb`, or has run for 45 minutes. It
+  lacks files, so it counts neither for RPO nor for drills. The repository
+  list tells how many are newer than the last full snapshot.
+- **Unreadable files.** A backup that could not read some files is saved as
+  a full snapshot by all three tools, and counts as one. Watch the exit
+  code of the backup job: 3 for restic, 1 for borg and kopia.
 - **Owners.** An L4 drill restores the numeric owner and the mode each
   file had, from all three tools and whichever user Refloat runs as.
 - **File times.** kopia's tar holds whole seconds, so an L4 drill from

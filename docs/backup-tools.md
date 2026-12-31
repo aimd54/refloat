@@ -68,6 +68,10 @@ An L1 drill that may not read a file fails with `repo_unreachable` and
 names the file. That is a permission to fix, not damage: do not run the
 repair command the tool may suggest in the transcript.
 
+A file that is absent from the repository, or cut short, is damage: the
+drill fails with `integrity_error` and quotes the first line of the tool's
+output that names it.
+
 ## Read-only, per tool
 
 | Tool | How Refloat keeps it read-only |

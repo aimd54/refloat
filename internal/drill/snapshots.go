@@ -68,7 +68,7 @@ func (e *Engine) refreshSnapshots(ctx context.Context, rc *runContext) error {
 		case timedOut:
 			return failf(FailRepoUnreachable, "repo %s did not list its snapshots within %s", row.ID, e.listTimeout)
 		default:
-			return failf(FailRepoUnreachable, "list the snapshots of repo %s: %v", row.ID, err)
+			return failf(listFailure(err), "list the snapshots of repo %s: %v", row.ID, err)
 		}
 	}
 	return nil

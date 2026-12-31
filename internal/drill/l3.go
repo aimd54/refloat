@@ -232,7 +232,7 @@ func (e *Engine) findNewestDump(ctx context.Context, subjects []mapping.Subject,
 		snapID := snap.id
 		entries, err := runner.Ls(ctx, *repo, snapID, 10000)
 		if err != nil {
-			return nil, nil, failf(FailRepoUnreachable, "%s ls: %v", kindName(*row), err)
+			return nil, nil, failf(listFailure(err), "%s ls: %v", kindName(*row), err)
 		}
 		for _, entry := range entries {
 			if !isDumpName(entry.Path) && !isBakName(entry.Path) {

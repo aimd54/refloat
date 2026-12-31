@@ -24,7 +24,8 @@ service is mapped to, so a backup finished just before the drill is the
 one restored, and a pruned snapshot is not chosen. The transcript names
 each chosen snapshot and when it was taken. A repository that cannot be
 listed, or does not answer within 5 minutes, fails the drill with
-`repo_unreachable`. The time spent counts in the drill's budget. A
+`repo_unreachable`, or with `integrity_error` when the tool reports that
+files of the repository are lost. The time spent counts in the drill's budget. A
 snapshot path seen for the first time only becomes a mapping suggestion
 after the next scan. `refloat rehearse` reads the list once, before its
 drill, and the transcript tells when.

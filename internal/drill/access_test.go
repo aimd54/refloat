@@ -6,6 +6,7 @@ package drill
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -70,6 +71,7 @@ func TestL1UnreadableFileIsNotDamage(t *testing.T) {
 		{"restic index", backup.KindRestic, "index/*"},
 		{"restic snapshot", backup.KindRestic, "snapshots/*"},
 		{"restic pack folder", backup.KindRestic, "data"},
+		{"restic pack subfolder", backup.KindRestic, "data/*"},
 		{"borg segment", backup.KindBorg, "data/0/?"},
 		{"kopia index", backup.KindKopia, "x*/*/*.f"},
 	} {
@@ -109,6 +111,51 @@ func TestL1DamageIsIntegrityError(t *testing.T) {
 			run := h.runDrill(t, 1)
 			if run.Status != "failed" || run.FailureKind != FailIntegrity {
 				t.Fatalf("L1 = %s/%s; want failed/%s (%s)", run.Status, run.FailureKind, FailIntegrity, run.Summary)
+			}
+		})
+	}
+}
+
+// removeFiles deletes every repository file that matches the pattern.
+func removeFiles(t *testing.T, h *harness, pattern string) {
+	t.Helper()
+	found, err := filepath.Glob(filepath.Join(h.dir, "repo", pattern))
+	if err != nil || len(found) == 0 {
+		t.Fatalf("no repository file matches %s (%v)", pattern, err)
+	}
+	for _, name := range found {
+		if err := os.Remove(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestLostPackIsIntegrityError(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, files string
+		level             int
+		names             string // pattern for the lost file in the summary
+	}{
+		{"restic check", backup.KindRestic, "data/*/*", 1, `pack [0-9a-f]{64}: does not exist`},
+		{"restic list", backup.KindRestic, "data/*/*", 2, `<data/[0-9a-f]+>`},
+		{"borg check", backup.KindBorg, "data/0/*", 1, `borg check`},
+		{"borg list", backup.KindBorg, "data/0/*", 2, `Inconsistency detected`},
+		{"kopia check, data", backup.KindKopia, "p*/*/*.f", 1, `missing blob p`},
+		{"kopia check, metadata", backup.KindKopia, "q*/*/*.f", 1, `blob with ID q[^ ]+: BLOB not found`},
+		{"kopia list", backup.KindKopia, "q*/*/*.f", 2, `BLOB not found`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := harnessFor(t, tc.kind)
+			removeFiles(t, h, tc.files)
+			if err := os.RemoveAll(filepath.Join(h.dir, "restic-cache")); err != nil {
+				t.Fatal(err)
+			}
+			run := h.runDrill(t, tc.level)
+			if run.Status != "failed" || run.FailureKind != FailIntegrity {
+				t.Fatalf("L%d = %s/%s; want failed/%s (%s)", tc.level, run.Status, run.FailureKind, FailIntegrity, run.Summary)
+			}
+			if !regexp.MustCompile(tc.names).MatchString(run.Summary) {
+				t.Errorf("summary does not name what is lost (%s): %s", tc.names, run.Summary)
 			}
 		})
 	}

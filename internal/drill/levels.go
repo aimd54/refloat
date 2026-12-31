@@ -106,6 +106,9 @@ func (e *Engine) runL1(ctx context.Context, rc *runContext) error {
 			}
 			// Read as printed: a password can be a word of the message.
 			out = truncate(out, maxStepOutput)
+			if lost := lostData(out); lost != "" {
+				return failf(FailIntegrity, "repo %s failed integrity check: %v: %s", row.ID, err, truncate(repo.Scrub(lost), 500))
+			}
 			if problem := accessProblem(row.URI, out); problem != "" {
 				return failf(FailRepoUnreachable, "repo %s: %s", row.ID, repo.Scrub(problem))
 			}
@@ -154,7 +157,7 @@ func (e *Engine) runL2(ctx context.Context, rc *runContext) error {
 		entries, err := runner.Ls(ctx, *repo, snapID, 5000)
 		rc.evidence.Step("ls", fmt.Sprintf("list snapshot %s (max 5000 entries)", snapID), fmt.Sprintf("%d files seen", len(entries)), err)
 		if err != nil {
-			return failf(FailRepoUnreachable, "%s ls: %v", kindName(*row), err)
+			return failf(listFailure(err), "%s ls: %v", kindName(*row), err)
 		}
 		if len(entries) == 0 {
 			return failf(FailSnapshotMissing, "snapshot %s lists no files under %s", snapID, subj.Path)
@@ -388,6 +391,34 @@ var (
 	// damageFound matches what the tools print about bytes they did read.
 	damageFound = regexp.MustCompile(`(?i)invalid data returned|ciphertext verification failed|data integrity error|error decrypting|missing blob`)
 )
+
+// lostFile matches a line about a file that the repository should hold and
+// that is absent or cut short.
+var lostFile = regexp.MustCompile(`(?m)^.*(?:` +
+	`pack [0-9a-f]{64}: (?:does not exist|unexpected file size)` +
+	`|<data/[0-9a-f]+>.*(?:no such file|does not exist|file is too short)` +
+	`|FileNotFoundError: .*/data(?:/\d+)*'` +
+	`|Inconsistency detected` +
+	`|missing blob|BLOB not found).*$`)
+
+// lostData returns the first line of a tool's output that shows a lost
+// file. It is empty when restic could not list the packs: it then reports
+// all of them as absent.
+func lostData(out string) string {
+	if strings.Contains(out, "List(data) failed") {
+		return ""
+	}
+	return strings.TrimSpace(lostFile.FindString(out))
+}
+
+// listFailure tells a repository that cannot be read from one whose
+// content could not be listed because files are lost.
+func listFailure(err error) string {
+	if lostData(err.Error()) != "" {
+		return FailIntegrity
+	}
+	return FailRepoUnreachable
+}
 
 // accessProblem explains a failed check that a refused read or a read-only
 // mount cut short. It is empty when the output shows neither, or shows

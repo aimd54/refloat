@@ -204,9 +204,9 @@ Things to know:
   `/var/lib/docker/volumes/<name>/_data`). Backups taken inside a
   container under a different path (a Backrest container mounting
   `/srv` as `/userdata`, say) do not match.
-- **Recent snapshots only.** The newest 30 snapshots of each repository
-  are considered. A path that only older snapshots contain counts as not
-  backed up.
+- **Which snapshots.** The newest 30 snapshots of each repository are
+  considered, and beyond them the newest one of each set of backed-up
+  paths. With borg, the older sets are limited to 50.
 - **Dumps no container mounts** need `--path`: `--path /srv/backups/pg`
   maps that backed-up directory too, so its newest dump is restored.
 - **Images.** The sandbox pulls digest-pinned images. An image observed

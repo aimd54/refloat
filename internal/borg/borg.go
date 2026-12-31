@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,8 +39,13 @@ func ResolveBinary(configured string) (string, error) {
 	return backup.ResolveBinary("borg", "REFLOAT_BORG_BIN", configured)
 }
 
-// History caps how many recent archives Snapshots lists.
-const History = 50
+// History is how many recent archives Snapshots lists. Of the older ones it
+// lists the newest of each set of backed-up paths that the recent ones lack,
+// up to maxOlder.
+const (
+	History  = 50
+	maxOlder = 50
+)
 
 func (r *Runner) command(ctx context.Context, repo backup.Repo, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, r.Bin, append([]string{"--bypass-lock"}, args...)...)
@@ -150,7 +156,57 @@ func (r *Runner) Snapshots(ctx context.Context, repo backup.Repo) ([]backup.Snap
 	if err != nil {
 		return nil, err
 	}
-	return ParseInfo(out)
+	snaps, err := ParseInfo(out)
+	if err != nil || len(snaps) < History {
+		return snaps, err
+	}
+	// "borg info" reads the listing of every archive it is asked about.
+	// "borg list" reads one small object per archive.
+	out, err = r.run(ctx, repo, "list", "--json", "--format", "{command_line}", repo.URI)
+	if err != nil {
+		return nil, err
+	}
+	older, err := olderPaths(out, snaps)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range older {
+		out, err := r.run(ctx, repo, "info", "--json", archive(repo, name))
+		if err != nil {
+			return nil, err
+		}
+		more, err := ParseInfo(out)
+		if err != nil {
+			return nil, err
+		}
+		snaps = append(snaps, more...)
+	}
+	return snaps, nil
+}
+
+// olderPaths reads `borg list --json` with the command lines, oldest archive
+// first, and names the newest archive of each set of paths not in recent, up
+// to maxOlder.
+func olderPaths(raw []byte, recent []backup.Snapshot) ([]string, error) {
+	var out struct {
+		Archives []infoArchive `json:"archives"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("parse borg list output: %w", err)
+	}
+	key := func(paths []string) string { return strings.Join(slices.Sorted(slices.Values(paths)), "\x00") }
+	seen := map[string]bool{key(nil): true}
+	for _, s := range recent {
+		seen[key(s.Paths)] = true
+	}
+	var names []string
+	for _, a := range slices.Backward(out.Archives) {
+		if k := key(archivePaths(a.CommandLine)); !seen[k] && len(names) < maxOlder {
+			seen[k] = true
+			names = append(names, a.Name)
+		}
+	}
+	return names, nil
 }
 
 func (r *Runner) Stats(ctx context.Context, repo backup.Repo) (*backup.RepoStats, error) {

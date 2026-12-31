@@ -26,8 +26,7 @@ has the details. The transcript names the newest snapshot of each mapped
 path and when it was taken. The drill fails with `snapshot_missing` when a
 mapped path has no snapshot, even if the tool finds nothing wrong: an empty
 repository, or one that lost the records of its snapshots, passes the tool's
-check. For borg, the snapshot has to be among the 50 most recent archives of
-the repository. A lost snapshot that leaves older ones behind cannot be told from a
+check. A lost snapshot that leaves older ones behind cannot be told from a
 pruned one, so look at the date, or at the measured RPO.
 
 L2, L3 and L4 first read the snapshot list of every repository the

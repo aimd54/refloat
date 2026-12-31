@@ -6,6 +6,7 @@ package drill
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -328,5 +329,34 @@ func TestL4RestoresABackupMadeAfterTheScan(t *testing.T) {
 	}
 	if left, err := docker.RemoveDrillObjects(context.Background(), 0); err != nil || left != 0 {
 		t.Errorf("leak check: %d drill objects remained (%v)", left, err)
+	}
+}
+
+// Other backups of a shared repository, however many, do not hide the newest
+// one of a service.
+func TestDrillFindsItsSnapshotInABusyRepository(t *testing.T) {
+	for kind, others := range map[string]int{backup.KindRestic: 31, backup.KindBorg: 51} {
+		t.Run(kind, func(t *testing.T) {
+			h := kindHarness(t, kind)
+			busy := filepath.Join(h.dir, "lab", "busy")
+			if err := os.MkdirAll(busy, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(busy, "file"), []byte("another app"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for i := range others {
+				if kind == backup.KindBorg {
+					h.writer(t, kind, "create", fmt.Sprintf("%s::busy-%d", filepath.Join(h.dir, "repo"), i), busy)
+				} else {
+					h.writer(t, kind, "backup", busy)
+				}
+			}
+			for level := 1; level <= 2; level++ {
+				if run := h.runDrill(t, level); run.Status != "passed" {
+					t.Errorf("L%d = %s/%s: %s", level, run.Status, run.FailureKind, run.Summary)
+				}
+			}
+		})
 	}
 }

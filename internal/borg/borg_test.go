@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,4 +71,20 @@ func TestContract(t *testing.T) {
 	borg("create", repo.URI+"::second", src)
 
 	tooltest.Run(t, &Runner{Bin: bin, BaseDir: base}, tooltest.Fixture{Repo: repo, Dir: src})
+}
+
+func TestOlderPaths(t *testing.T) {
+	// `borg list --json --format '{command_line}'` of borg 1.2.9 and 1.4.5,
+	// trimmed.
+	raw := []byte(`{"archives": [
+{"name": "app-1", "command_line": ["borg", "create", "repo::app-1", "/srv/app"]},
+{"name": "app-2", "command_line": ["borg", "create", "--stats", "repo::app-2", "/srv/app/"]},
+{"name": "db-1", "command_line": ["borg", "create", "repo::db-1", "/srv/db", "/srv/a b"]},
+{"name": "imported", "command_line": []},
+{"name": "busy-1", "command_line": ["borg", "create", "repo::busy-1", "/srv/busy"]},
+{"name": "busy-2", "command_line": ["borg", "create", "repo::busy-2", "/srv/busy"]}]}`)
+	got, err := olderPaths(raw, []backup.Snapshot{{ID: "busy-2", Paths: []string{"/srv/busy"}}})
+	if err != nil || strings.Join(got, " ") != "db-1 app-2" {
+		t.Errorf("olderPaths = %v, %v; want db-1 and app-2", got, err)
+	}
 }

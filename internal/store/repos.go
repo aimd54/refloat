@@ -54,7 +54,7 @@ type RepoStatus struct {
 	OK        bool   `json:"ok"`
 	Error     string `json:"error,omitempty"`
 	Snapshots int    `json:"snapshots"`
-	Partial   bool   `json:"partial,omitempty"` // only the newest snapshots were listed
+	Partial   bool   `json:"partial,omitempty"` // not every snapshot was listed
 }
 
 func repoStatusKey(id string) string { return "status.repo." + id }

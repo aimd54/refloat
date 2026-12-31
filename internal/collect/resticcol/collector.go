@@ -13,7 +13,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,9 +27,31 @@ import (
 	"github.com/aimd54/refloat/internal/store"
 )
 
-// maxSnapshotEntities caps how many recent snapshots become graph nodes
-// per repo; the full list is always in the observation payload.
-const maxSnapshotEntities = 30
+const (
+	// maxSnapshotEntities caps how many recent snapshots become graph nodes
+	// per repo; the full list is always in the observation payload.
+	maxSnapshotEntities = 30
+	// maxPathSets caps for how many different lists of backed-up paths the
+	// newest snapshot becomes a node beyond that. A service has its own
+	// paths, so its newest backup is there however busy the repository is.
+	maxPathSets = 1000
+)
+
+// recent returns the snapshots that become graph nodes, out of a list sorted
+// newest first.
+func recent(snaps []backup.Snapshot) []backup.Snapshot {
+	var out []backup.Snapshot
+	seen := map[string]bool{}
+	for i, s := range snaps {
+		paths := slices.Sorted(slices.Values(s.Paths))
+		key := strings.Join(paths, "\x00")
+		if i < maxSnapshotEntities || (!seen[key] && len(seen) < maxPathSets) {
+			out = append(out, s)
+		}
+		seen[key] = true
+	}
+	return out
+}
 
 // Opener returns the lister for a repository kind (restic, borg, kopia);
 // *tools.Opener's Open satisfies it once adapted with ListerOf.
@@ -183,18 +207,18 @@ func (c *Collector) collectRepo(ctx context.Context, runner backup.Lister, row s
 // graph, and drops what the list no longer holds. A list older than the
 // recorded one is not written. stats may be nil.
 func (c *Collector) record(row store.BackupRepo, began time.Time, snaps []backup.Snapshot, stats *backup.RepoStats) (int, int, error) {
+	sort.Slice(snaps, func(i, j int) bool { return snaps[i].Time.After(snaps[j].Time) })
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if began.Before(c.recorded[row.ID]) {
-		n := min(len(snaps), maxSnapshotEntities)
+		n := len(recent(snaps))
 		return n + 1, n, nil
 	}
 
 	ts := store.Now()
 	source := kindOf(row) + ":" + row.ID
 	displayURI := secret.MaskAddress(row.URI)
-
-	sort.Slice(snaps, func(i, j int) bool { return snaps[i].Time.After(snaps[j].Time) })
 
 	repoAttrs := map[string]any{
 		"kind":           kindOf(row),
@@ -222,10 +246,7 @@ func (c *Collector) record(row store.BackupRepo, began time.Time, snaps []backup
 	}
 	nEnt++
 
-	for i, snap := range snaps {
-		if i >= maxSnapshotEntities {
-			break
-		}
+	for _, snap := range recent(snaps) {
 		attrs := map[string]any{
 			"short_id": snap.ShortID,
 			"time":     snap.Time.UTC().Format(time.RFC3339),

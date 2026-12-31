@@ -69,8 +69,8 @@ func registerRepos(ws *workspace, kind string, uris []string, password string, e
 }
 
 // inventory registers the repositories as kind and runs the repository
-// collector once: the newest 30 snapshots of each repository become
-// graph nodes that mapping and L4 read. tools.New on the workspace
+// collector once: the newest snapshots of each repository, and of each set
+// of backed-up paths, become graph nodes that mapping and L4 read. tools.New on the workspace
 // keeps each tool's cache inside it.
 func inventory(ctx context.Context, ws *workspace, kind string, uris []string, password string, env map[string]string, log *slog.Logger) error {
 	if err := registerRepos(ws, kind, uris, password, env); err != nil {

@@ -4,10 +4,40 @@
 package drill
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
+
+// rolesRemedy tells how to bring roles into a backup of one database.
+const rolesRemedy = "include roles in the backup, with pg_dumpall or with pg_dumpall --globals-only beside pg_dump"
+
+var missingRole = regexp.MustCompile(`role "([^"\n]+)" does not exist`)
+
+// dumpError explains a PostgreSQL client that did not load a dump. It names
+// the roles missing from the server, and quotes nothing else of the output.
+func dumpError(exitCode int, out string, errs ...error) error {
+	reason := "see the transcript"
+	if err := errors.Join(errs...); err != nil {
+		reason = err.Error()
+	}
+	var roles []string
+	for _, m := range missingRole.FindAllStringSubmatch(out, -1) {
+		if role := fmt.Sprintf("%q", m[1]); !slices.Contains(roles, role) {
+			roles = append(roles, role)
+		}
+	}
+	if len(roles) > 0 {
+		noun := "role"
+		if len(roles) > 1 {
+			noun = "roles"
+		}
+		reason += fmt.Sprintf("; it refers to %s %s, which the dump does not create: %s", noun, strings.Join(roles, ", "), rolesRemedy)
+	}
+	return failf(FailRestore, "dump restore failed (exit %d): %s", exitCode, reason)
+}
 
 // missingFile explains, from the container's log, a start that failed
 // because the file that a *_FILE variable points to is not in the sandbox.

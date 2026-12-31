@@ -155,7 +155,7 @@ func (e *Engine) runL3(ctx context.Context, rc *runContext) error {
 		if ctx.Err() != nil {
 			return failf(FailBudget, "budget exceeded during restore")
 		}
-		return failf(FailRestore, "dump restore failed (exit %d): %v %v", exitCode, execErr, streamErr)
+		return dumpError(exitCode, out, execErr, streamErr)
 	}
 
 	// Generic integrity: at least one real table must exist somewhere.

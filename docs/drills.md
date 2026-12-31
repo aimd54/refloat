@@ -130,13 +130,18 @@ that logs in with a role of its own (Nextcloud creates one named
 some apps keep answering HTTP 200 while they are.
 
 L4 therefore starts the same PostgreSQL servers with connection logging
-on and, once the checks have run, reads each server's log. The drill
-fails with `probe_failure` when another container was refused a role
-that the server still does not have. The summary names the role and the
-database container; the fix is to back up roles too, with `pg_dumpall`,
-or with `pg_dumpall --globals-only` beside `pg_dump`. The names are
-listed in the metrics under `db_missing_roles`, and the transcript
-records a `check:db-roles` step for each server.
+on and reads each server's log once the checks have run, or when a
+container does not become ready. The drill fails with `probe_failure`, or
+with `start_failure` in the second case, when another container was
+refused a role that the server still does not have. The summary names the
+role and the database container; the fix is to back up roles too, with
+`pg_dumpall`, or with `pg_dumpall --globals-only` beside `pg_dump`. The
+names are listed in the metrics under `db_missing_roles`, and the
+transcript records a `check:db-roles` step for each server.
+
+A dump can also name a role itself, in a row-level security policy for
+example. When `pg_restore` stops with an error over it, L3 and L4 fail with
+`restore_error` and name the role.
 
 ### Files that hold a secret
 

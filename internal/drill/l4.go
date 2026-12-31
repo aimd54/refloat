@@ -286,7 +286,7 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 			if missing := cmp.Or(ct.missingDatabaseName(log), plan.missingFile(ct, log)); missing != "" {
 				return failf(FailStart, "%s did not start: %s", ct.Name, missing)
 			}
-			return failf(FailStart, "%s did not become ready: %v", ct.Name, err)
+			return e.checkLoginRoles(ctx, docker, plan, started, rc, failf(FailStart, "%s did not become ready: %v", ct.Name, err))
 		}
 		rc.evidence.Step("boot:"+ct.Name, "started and ready",
 			fmt.Sprintf("ready after %s", time.Since(readyStart).Round(time.Millisecond)), nil)
@@ -1730,7 +1730,7 @@ func (e *Engine) applyDump(ctx context.Context, docker *DockerRunner, ctID strin
 		if ctx.Err() != nil {
 			return failf(FailBudget, "budget exceeded during dump restore")
 		}
-		return failf(FailRestore, "dump restore failed (exit %d): %v %v", exitCode, execErr, streamErr)
+		return dumpError(exitCode, out, execErr, streamErr)
 	}
 	return nil
 }

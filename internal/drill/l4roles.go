@@ -222,11 +222,15 @@ func (r *DockerRunner) postgresLogTail(ctx context.Context, containerID string) 
 // checkLoginRoles fails the drill when a container of the stack logs in
 // to a restored postgres server with a role that does not exist there:
 // the app can keep answering while every query it makes is refused.
-// checksErr is the verdict of the checks that ran before; a missing role
-// explains a failed probe and leads its summary.
+// checksErr is the failure of a container's start or of the checks that ran
+// before; a missing role explains it and leads its summary.
 func (e *Engine) checkLoginRoles(ctx context.Context, docker *DockerRunner, plan *l4Plan, started map[string]string, rc *runContext, checksErr error) error {
-	if checksErr != nil && (ctx.Err() != nil || Classify(checksErr) != FailProbe) {
-		return checksErr
+	kind := FailProbe
+	if checksErr != nil {
+		kind = Classify(checksErr)
+		if ctx.Err() != nil || (kind != FailProbe && kind != FailStart) {
+			return checksErr
+		}
 	}
 	relaxed, _ := rc.metrics["db_auth_relaxed"].([]string)
 	for _, ct := range plan.Containers {
@@ -249,7 +253,7 @@ func (e *Engine) checkLoginRoles(ctx context.Context, docker *DockerRunner, plan
 		rc.metrics["db_missing_roles"] = missing
 		summary := missingRolesSummary(ct.Name, missing, plan.restoredDataDir(ct))
 		if checksErr != nil {
-			return failf(FailProbe, "%s (%w)", summary, checksErr)
+			return failf(kind, "%s (%w)", summary, checksErr)
 		}
 		return failf(FailProbe, "%s", summary)
 	}
@@ -265,7 +269,7 @@ func missingRolesSummary(db string, missing []string, dataDir bool) string {
 	if len(missing) > 1 {
 		noun, verb = "roles", "do"
 	}
-	remedy := "the backup lacks it; include roles in the backup, with pg_dumpall or with pg_dumpall --globals-only beside pg_dump"
+	remedy := "the backup lacks it; " + rolesRemedy
 	if dataDir {
 		remedy = "the data directory in the backup lacks it; check that the role exists in production and that the backup is recent"
 	}

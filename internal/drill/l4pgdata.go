@@ -99,73 +99,134 @@ dir=$1
 while [ "$dir" != / ]; do [ -L "$dir" ] && exit 0; dir=$(dirname "$dir"); done
 exit 3`
 
-// checkRestoredClusters looks for a database cluster in the mapped data
-// directory of every postgres server, where the official entrypoint would
-// otherwise create an empty one. A directory is mapped too when a volume
-// that no backup covers hides it below a mapped mount. A server that the dump
-// goes to can do without a cluster; any other fails the drill.
-func checkRestoredClusters(ctx context.Context, docker *DockerRunner, utilID string, plan *l4Plan, dumpServer *l4Container, rc *runContext) error {
-	for _, ct := range plan.Containers {
-		if ct.PGData == "" || ct.pgDataDirFlag() != "" {
+// lostDir is a mapped data directory that came back without a database.
+type lostDir struct {
+	detail     string // for the transcript and the failure
+	backupPath string
+}
+
+// findLostData looks for a database in the mapped data directory of every
+// server whose official entrypoint would otherwise create an empty one, and
+// records those without in plan.lostData. It fills in where MariaDB and MySQL
+// servers keep their data. sandbox is the prefix of the drill's object names.
+func findLostData(ctx context.Context, docker *DockerRunner, utilID, sandbox, network string, plan *l4Plan) error {
+	for i := range plan.Containers {
+		ct := &plan.Containers[i]
+		var dir, engine string
+		var found bool
+		var err error
+		switch {
+		case ct.PGData != "" && ct.pgDataDirFlag() == "":
+			dir, engine = ct.PGData, "PostgreSQL"
+		case ct.relaxesMySQLAuth():
+			engine = "MariaDB or MySQL"
+			if dir, found, err = findMySQLData(ctx, docker, sandbox, network, *ct, plan); err != nil {
+				return lookFailed(ctx, ct.Name, err)
+			}
+			ct.MySQLData = dir
+		}
+		if dir == "" {
 			continue
 		}
-		dest := ct.mountOf(ct.PGData)
-		vol := plan.volume(plan.mounts[ct.Name][dest])
-		hidden := ""
+		vol, hiddenBy := plan.mappedVolume(*ct, dir)
 		if vol == nil {
-			for at, name := range plan.mounts[ct.Name] {
-				if holdsPath(path.Clean(at), ct.PGData) {
-					vol, hidden = plan.volume(name), fmt.Sprintf("; the server keeps it in the volume mounted at %s, which no backup covers", dest)
+			continue
+		}
+		if !vol.dropped && hiddenBy == "" {
+			if ct.PGData != "" {
+				if found, err = holdsPGCluster(ctx, docker, utilID, *ct, vol); err != nil {
+					return lookFailed(ctx, ct.Name, err)
 				}
 			}
-		}
-		if vol == nil {
-			continue
-		}
-		if !vol.dropped && hidden == "" {
-			rel := strings.TrimPrefix(ct.PGData, path.Clean(dest))
-			out, code, err := docker.Exec(ctx, utilID, []string{"sh", "-c", pgVersionScript, "sh", path.Join(vol.UtilPath(), rel)}, nil, nil)
-			switch {
-			case err != nil || (code != 0 && code != 3):
-				if ctx.Err() != nil {
-					return failf(FailBudget, "budget exceeded while looking for the data of %s", ct.Name)
-				}
-				return failf(FailInternal, "look for the data directory of %s: exit %d: %v %s", ct.Name, code, err, out)
-			case code == 0:
+			if found {
 				continue
 			}
 		}
-		if plan.noCluster == nil {
-			plan.noCluster = map[string]bool{}
+		detail := fmt.Sprintf("%s: snapshot %s holds no %s data directory for %s", ct.Name, shortSnap(vol.snapshotID), engine, dir)
+		if hiddenBy != "" {
+			detail += fmt.Sprintf("; the server keeps it in the volume mounted at %s, which no backup covers", hiddenBy)
 		}
-		plan.noCluster[ct.Name] = true
-		detail := fmt.Sprintf("%s: snapshot %s holds no PostgreSQL data directory for %s%s", ct.Name, shortSnap(vol.snapshotID), ct.PGData, hidden)
+		if plan.lostData == nil {
+			plan.lostData = map[string]lostDir{}
+		}
+		plan.lostData[ct.Name] = lostDir{detail: detail, backupPath: vol.DumpPath}
+	}
+	return nil
+}
+
+func lookFailed(ctx context.Context, name string, err error) error {
+	if ctx.Err() != nil {
+		return failf(FailBudget, "budget exceeded while looking for the data of %s", name)
+	}
+	return failf(FailInternal, "look for the data directory of %s: %v", name, err)
+}
+
+// mappedVolume returns the restored volume that should hold the directory,
+// nil when no mapping covers it. A directory is mapped too when a volume that
+// no backup covers hides it below a mapped mount: hiddenBy is where that
+// volume is mounted.
+func (p *l4Plan) mappedVolume(ct l4Container, dir string) (vol *l4Volume, hiddenBy string) {
+	dest := ct.mountOf(dir)
+	if vol = p.volume(p.mounts[ct.Name][dest]); vol != nil {
+		return vol, ""
+	}
+	for at, name := range p.mounts[ct.Name] {
+		if holdsPath(path.Clean(at), dir) {
+			vol, hiddenBy = p.volume(name), dest
+		}
+	}
+	return vol, hiddenBy
+}
+
+// holdsPGCluster reports whether the restored volume holds the cluster of a
+// postgres server.
+func holdsPGCluster(ctx context.Context, docker *DockerRunner, utilID string, ct l4Container, vol *l4Volume) (bool, error) {
+	rel := strings.TrimPrefix(ct.PGData, path.Clean(ct.mountOf(ct.PGData)))
+	out, code, err := docker.Exec(ctx, utilID, []string{"sh", "-c", pgVersionScript, "sh", path.Join(vol.UtilPath(), rel)}, nil, nil)
+	if err != nil || (code != 0 && code != 3) {
+		return false, fmt.Errorf("exit %d: %v %s", code, err, out)
+	}
+	return code == 0, nil
+}
+
+// checkLostData fails the drill for a server that would start with an empty
+// database although a mapping covers its data. The server that the dump goes
+// to can do without its data directory.
+func checkLostData(plan *l4Plan, dumpServer *l4Container, rc *runContext) error {
+	for _, ct := range plan.Containers {
+		lost, ok := plan.lostData[ct.Name]
+		if !ok {
+			continue
+		}
 		if dumpServer != nil && dumpServer.Name == ct.Name {
-			rc.evidence.Step("restore", detail+"; the database comes from the dump", vol.DumpPath, nil)
+			rc.evidence.Step("restore", lost.detail+"; the database comes from the dump", lost.backupPath, nil)
 			continue
 		}
 		err := failf(FailSnapshotMissing,
 			"%s, so it would start with an empty database; check that the backup job covers and can read that directory (backup path %s)",
-			detail, vol.DumpPath)
-		rc.evidence.Step("restore", detail, vol.DumpPath, err)
+			lost.detail, lost.backupPath)
+		rc.evidence.Step("restore", lost.detail, lost.backupPath, err)
 		return err
 	}
 	return nil
 }
 
 // unmappedMounts returns the mounts no confirmed mapping covers. Those of a
-// postgres server with a known data directory tell whether they hold it.
+// database server with a known data directory tell whether they hold it.
 func (p *l4Plan) unmappedMounts() []closure.Mount {
 	mounts := slices.Clone(p.unmapped)
 	for i, m := range mounts {
 		for _, ct := range p.Containers {
-			dir := ct.pgDataDir()
-			if ct.Name != m.Container || !ct.isPostgres() || dir == "" {
+			dir, content := ct.MySQLData, closure.ContentMySQL
+			if ct.isPostgres() {
+				dir, content = ct.pgDataDir(), closure.ContentPostgres
+			}
+			if ct.Name != m.Container || dir == "" {
 				continue
 			}
 			mounts[i].Content = closure.ContentNoDatabase
 			if ct.mountOf(dir) == m.Dest {
-				mounts[i].Content = closure.ContentPostgres
+				mounts[i].Content = content
 			}
 		}
 	}

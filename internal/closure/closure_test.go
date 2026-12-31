@@ -91,6 +91,12 @@ func TestBuildFindingKinds(t *testing.T) {
 			wantDetail: "empty database", wantFix: "pg_dump",
 		},
 		{
+			name:     "unbacked mysql data dir in another place",
+			in:       Input{Unmapped: []Mount{{Container: "db", Dest: "/data", Source: "/srv/my", Content: ContentMySQL}}},
+			wantKind: KindUnbackedMount, wantSeverity: SeverityBlocker, wantSubject: "db /data",
+			wantDetail: "empty database", wantFix: "mysqldump",
+		},
+		{
 			name: "usual postgres volume of a server with its data elsewhere",
 			in: Input{Unmapped: []Mount{{Container: "db", Dest: "/var/lib/postgresql/data", Source: "/srv/own",
 				Content: ContentNoDatabase}}},

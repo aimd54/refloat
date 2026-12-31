@@ -255,7 +255,7 @@ answers its probes. It does **not** prove:
   dump unnecessary, and the transcript says so. Only the
   default data paths of the common images are recognised: a server started
   with its own `--datadir` or `--dbpath` counts as not restored, unless it
-  is a MariaDB or MySQL server with `--datadir`. A stack
+  runs the official MariaDB or MySQL image. A stack
   that runs no database server (an SQLite app) fails over an unused dump
   only when no volume was restored either.
 
@@ -344,24 +344,29 @@ Notes: worth knowing, no backup change needed.
     Fix: Nothing to do while the dump job keeps running: restoring from a dump is the reliable way.
 ```
 
-### Where PostgreSQL keeps its data
+### Where a database keeps its data
 
-L4 looks for the data directory where the server does: the directory of
-`-D` or `data_directory` on the command line, else the `PGDATA` of the
-container, else the one of its image (`/var/lib/postgresql/data`, or
-`/var/lib/postgresql/18/docker` for `postgres:18`). The mount closest to
-that directory has to be the one your backup covers. A volume the image
-declares can hide a mount above it: with `postgres:17` and a volume on
+L4 looks for the data directory where the server does. For PostgreSQL it
+is the directory of `-D` or `data_directory` on the command line, else the
+`PGDATA` of the container, else the one of its image
+(`/var/lib/postgresql/data`, or `/var/lib/postgresql/18/docker` for
+`postgres:18`). The mount closest to that directory has to be the one
+your backup covers. A volume the image declares can hide a mount above it: with `postgres:17` and a volume on
 `/var/lib/postgresql`, the data is in an anonymous volume on
 `/var/lib/postgresql/data`, and the closure report names that one.
 
-The official image creates an empty database when it finds none, and an
+For MariaDB and MySQL, L4 asks the server of the image, in a container
+with the restored volumes, so a `datadir` in a restored option file counts
+like `--datadir` on the command line.
+
+The official images create an empty database when they find none, and an
 app that creates its tables at the first start would then hide the loss.
 So before the stack starts, L4 checks that a data directory your mappings
 cover came back with a database in it. When it did not, for example
 because the backup job could not read the directory, the drill loads the
-mapped dump instead. Without a dump it fails with `snapshot_missing`. A data directory that no mapping covers does not
-fail the drill by itself: the closure report raises it as a blocker.
+mapped dump instead. Without a dump it fails with `snapshot_missing`. A
+data directory that no mapping covers does not fail the drill by itself:
+the closure report raises it as a blocker.
 
 ### Consistency check for restored data directories
 

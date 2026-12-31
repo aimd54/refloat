@@ -228,12 +228,15 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 	}
 	var relaxed []string
 
+	if err := findLostData(ctx, docker, utilID, base, netName, plan); err != nil {
+		return err
+	}
 	dumpServer, err := plan.dumpServer(dump)
 	if err != nil {
 		rc.evidence.Step("dump", "no server chosen", dump.path, err)
 		return err
 	}
-	if err := checkRestoredClusters(ctx, docker, utilID, plan, dumpServer, rc); err != nil {
+	if err := checkLostData(plan, dumpServer, rc); err != nil {
 		return err
 	}
 
@@ -385,6 +388,7 @@ type l4Container struct {
 	Worker      bool     // runs another command from the image of the container that publishes the port
 	MayFinish   bool     // may be a one-shot container (see mayFinish)
 	PGData      string   // where the official postgres entrypoint keeps the data; empty when unknown
+	MySQLData   string   // where a MariaDB or MySQL server keeps the data; empty when unknown
 	Placeholder []string // env names (plus "(entrypoint)", "(cmd)", "(healthcheck)") whose redacted values got drill placeholders
 }
 
@@ -407,8 +411,8 @@ type l4Plan struct {
 	Volumes    []*l4Volume
 	mounts     map[string]map[string]string // stack name → dest → volume name
 	Notes      []string
-	unmapped   []closure.Mount // mounts no confirmed mapping covers (closure report)
-	noCluster  map[string]bool // postgres servers whose mapped data directory came back without a cluster
+	unmapped   []closure.Mount    // mounts no confirmed mapping covers (closure report)
+	lostData   map[string]lostDir // by the name of the server
 }
 
 func (p *l4Plan) describe() string {
@@ -436,8 +440,11 @@ func (p *l4Plan) volume(name string) *l4Volume {
 // container came back from a snapshot. Without a known directory, any
 // restored mount in the usual place counts.
 func (p *l4Plan) restoredDataDir(ct l4Container) bool {
+	if _, lost := p.lostData[ct.Name]; lost {
+		return false
+	}
 	if dir := ct.pgDataDir(); dir != "" {
-		return !p.noCluster[ct.Name] && p.restoredAt(ct, dir)
+		return p.restoredAt(ct, dir)
 	}
 	for dest, volName := range p.mounts[ct.Name] {
 		if strings.HasPrefix(dest, "/var/lib/postgresql") {
@@ -453,12 +460,15 @@ func (p *l4Plan) restoredDataDir(ct l4Container) bool {
 // database came back from a snapshot. The mount closest to the directory
 // decides: a restored parent does not count below an unmapped volume.
 func (p *l4Plan) restoredOtherDataDir(ct l4Container) bool {
+	if _, lost := p.lostData[ct.Name]; lost {
+		return false
+	}
 	base := imageBase(ct.Image)
 	for engine, dirs := range otherDBDataDirs {
 		if !strings.Contains(base, engine) {
 			continue
 		}
-		if dir := ct.mysqlDataDirFlag(); ct.mysqlFlavor() != "" && dir != "" {
+		if dir := ct.mysqlDataDir(); ct.mysqlFlavor() != "" && dir != "" {
 			dirs = []string{dir}
 		}
 		for _, dir := range dirs {
@@ -1750,7 +1760,8 @@ func (e *Engine) applyMySQLDump(ctx context.Context, docker *DockerRunner, ctID 
 	if err != nil || code != 0 {
 		return failf(FailRestore, "read the data directory of %s: %v (%s)", ct.Name, err, mysqlClientError(dir))
 	}
-	if dir = path.Clean(strings.TrimSpace(dir)); plan.restoredAt(ct, dir) {
+	_, lost := plan.lostData[ct.Name]
+	if dir = path.Clean(strings.TrimSpace(dir)); !lost && plan.restoredAt(ct, dir) {
 		return failf(FailRestore, "database dump %s was not loaded: %s keeps its data in %s, which was restored from a snapshot", dump.path, ct.Name, dir)
 	}
 	db, err := ct.mysqlDatabase(func(file string) (string, error) {

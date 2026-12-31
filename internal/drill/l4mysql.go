@@ -334,6 +334,61 @@ func (ct l4Container) mysqlDataDirFlag() string {
 	return ""
 }
 
+// mysqlDataDir returns where the MariaDB or MySQL server keeps its data, ""
+// when it is not known.
+func (ct l4Container) mysqlDataDir() string {
+	if ct.MySQLData != "" {
+		return ct.MySQLData
+	}
+	return ct.mysqlDataDirFlag()
+}
+
+// mysqlDataScript prints the data directory of the server whose command line
+// it gets, and exits 3 when the directory holds no database. It asks and
+// tests as the official entrypoint does. Exit 4: the server did not answer.
+const mysqlDataScript = `dir=$("$@" --verbose --help --log-bin-index=/tmp/rf-drill-binlog 2>/dev/null |
+  awk '$1 == "datadir" && /^[^ \t]/ { sub(/^[^ \t]+[ \t]+/, ""); print; exit }')
+[ -n "$dir" ] || exit 4
+printf '%s\n' "$dir"
+[ -d "$dir/mysql" ] || exit 3`
+
+// findMySQLData returns the data directory of a MariaDB or MySQL server, and
+// whether it holds a database. The command line and restored option files
+// decide, so it asks the image's server in a container with the same volumes.
+// The directory is "" when the server does not tell.
+func findMySQLData(ctx context.Context, docker *DockerRunner, sandbox, network string, ct l4Container, plan *l4Plan) (dir string, found bool, err error) {
+	spec := ct.spec(sandbox, network, plan)
+	spec.Name = sandbox + "-datadir-" + sanitizeName(ct.Name)
+	spec.Entrypoint, spec.Cmd = []string{"sh", "-c", "sleep 2147483647"}, nil
+	spec.User, spec.Aliases, spec.HealthTest = "", nil, []string{"NONE"}
+	id, err := docker.CreateContainer(ctx, spec)
+	if err != nil {
+		return "", false, err
+	}
+	defer cleanup(func(c context.Context) error { return docker.RemoveContainer(c, id) })
+	if err := docker.StartContainer(ctx, id); err != nil {
+		return "", false, err
+	}
+	server := ct.Cmd
+	if len(server) == 0 || ct.hasBareFlags() {
+		program := "mysqld"
+		if ct.mysqlFlavor() == flavorMariaDB {
+			program = "mariadbd"
+		}
+		server = append([]string{program}, server...)
+	}
+	out, code, err := docker.Exec(ctx, id, append([]string{"sh", "-c", mysqlDataScript, "sh"}, server...), nil, nil)
+	switch {
+	case err != nil:
+		return "", false, err
+	case code == 4:
+		return "", false, nil
+	case code != 0 && code != 3:
+		return "", false, fmt.Errorf("exit %d: %s", code, truncate(out, 200))
+	}
+	return path.Clean(strings.TrimSpace(out)), code == 0, nil
+}
+
 // mysqlServerUp reports whether the container's final server runs and has
 // finished the drill's SQL file.
 func mysqlServerUp(ctx context.Context, docker *DockerRunner, ctID, flavor string) bool {

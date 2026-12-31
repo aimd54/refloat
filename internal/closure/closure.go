@@ -79,6 +79,7 @@ type Content int
 const (
 	ContentUnknown    Content = iota // judged by its destination
 	ContentPostgres                  // the data directory of a PostgreSQL server
+	ContentMySQL                     // the data directory of a MariaDB or MySQL server
 	ContentNoDatabase                // nothing of the container's database
 )
 
@@ -88,6 +89,8 @@ func (m Mount) dumpTool() string {
 	switch m.Content {
 	case ContentPostgres:
 		return "pg_dump"
+	case ContentMySQL:
+		return mysqlDumpTools
 	case ContentNoDatabase:
 		return ""
 	}
@@ -377,6 +380,8 @@ func unbackedMount(m Mount, hasDump bool) Finding {
 	return f
 }
 
+const mysqlDumpTools = "mariadb-dump or mysqldump"
+
 // dumpToolFor names the program that dumps the database kept in dest, or
 // "" when dest is not a PostgreSQL, MariaDB or MySQL data directory.
 func dumpToolFor(dest string) string {
@@ -384,7 +389,7 @@ func dumpToolFor(dest string) string {
 	case strings.HasPrefix(dest, "/var/lib/postgresql"):
 		return "pg_dump"
 	case dest == "/var/lib/mysql" || strings.HasPrefix(dest, "/var/lib/mysql/"):
-		return "mariadb-dump or mysqldump"
+		return mysqlDumpTools
 	}
 	return ""
 }

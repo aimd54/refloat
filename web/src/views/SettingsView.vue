@@ -11,7 +11,7 @@ import SectionCard from "../components/SectionCard.vue";
 import { repoKind, repoKinds, type RepoKind } from "../repoKinds";
 import { reposQuery } from "../repoStatus";
 import RepoStatus from "../components/RepoStatus.vue";
-import { runnerCheckQuery } from "../runnerStatus";
+import { useRunnerList } from "../runnerList";
 import RunnerStatus from "../components/RunnerStatus.vue";
 import RpoCell from "../components/RpoCell.vue";
 import StatusPill from "../components/StatusPill.vue";
@@ -66,14 +66,15 @@ const metricsCfg = reactive({ enabled: false });
 const metricsToken = ref("");
 
 // Drill runners: named remote Docker engines for the drill plane.
-interface RunnerProfile {
-  name: string;
-  docker_host: string;
-}
-const runnerProfiles = ref<RunnerProfile[]>([]);
-const newRunnerName = ref("");
-const newRunnerHost = ref("");
-const runnerMsg = ref("");
+const {
+  profiles: runnerProfiles,
+  name: newRunnerName,
+  host: newRunnerHost,
+  message: runnerMsg,
+  saving: savingRunners,
+  add: addRunner,
+  remove: removeRunner,
+} = useRunnerList(settings);
 const localRunnerHost = computed(
   () => (settings.value?.["drill.runner"] as { docker_host?: string } | undefined)?.docker_host ?? "",
 );
@@ -88,40 +89,9 @@ watch(
     Object.assign(rpoPolicy, (s["rpo.policy"] as object) ?? {});
     Object.assign(retention, (s["retention.policy"] as object) ?? {});
     metricsCfg.enabled = Boolean(s["metrics.enabled"]);
-    const dr = s["drill.runners"] as { profiles?: RunnerProfile[] } | undefined;
-    runnerProfiles.value = dr?.profiles ?? [];
   },
   { immediate: true },
 );
-
-const saveRunners = useMutation({
-  mutationFn: (_added?: RunnerProfile) => api.putSetting("drill.runners", { profiles: runnerProfiles.value }),
-  onSuccess: (_data, added) => {
-    runnerMsg.value = "";
-    if (added) void qc.prefetchQuery(runnerCheckQuery(added.name, added.docker_host));
-    qc.invalidateQueries({ queryKey: ["settings"] });
-    qc.invalidateQueries({ queryKey: ["drill-runners"] });
-  },
-  onError: (e) => (runnerMsg.value = e instanceof Error ? e.message : "Failed."),
-});
-function addRunner() {
-  const name = newRunnerName.value.trim();
-  const host = newRunnerHost.value.trim();
-  if (name === "" || host === "") return;
-  if (name === "local" || runnerProfiles.value.some((p) => p.name === name)) {
-    runnerMsg.value = "That runner name is already taken.";
-    return;
-  }
-  const added = { name, docker_host: host };
-  runnerProfiles.value = [...runnerProfiles.value, added];
-  newRunnerName.value = "";
-  newRunnerHost.value = "";
-  saveRunners.mutate(added);
-}
-function removeRunner(name: string) {
-  runnerProfiles.value = runnerProfiles.value.filter((p) => p.name !== name);
-  saveRunners.mutate(undefined);
-}
 
 const saveMsg = ref("");
 const saveSettings = useMutation({
@@ -318,7 +288,7 @@ const inputCls =
             </div>
             <RunnerStatus name="local" :host="localRunnerHost" />
           </li>
-          <li v-for="p in runnerProfiles" :key="p.name" class="space-y-1">
+          <li v-for="(p, i) in runnerProfiles" :key="`${i} ${p.name}`" class="space-y-1">
             <div class="flex items-center justify-between gap-2">
               <span>
                 <span class="font-medium">{{ p.name }}</span>
@@ -326,7 +296,8 @@ const inputCls =
               </span>
               <button
                 class="rf-btn rf-btn-danger rf-btn-sm shrink-0"
-                @click="removeRunner(p.name)"
+                :disabled="savingRunners"
+                @click="removeRunner(i)"
               >
                 Remove
               </button>
@@ -343,10 +314,10 @@ const inputCls =
             <label for="rn-host" class="block text-xs text-muted mb-1">Docker host</label>
             <input id="rn-host" v-model="newRunnerHost" placeholder="tcp://192.0.2.50:2375" :class="inputCls + ' rf-mono'" />
           </div>
-          <button type="submit" class="rf-btn rf-btn-primary">
+          <button type="submit" :disabled="savingRunners" class="rf-btn rf-btn-primary">
             Add runner
           </button>
-          <p v-if="runnerMsg" class="text-xs text-failed">{{ runnerMsg }}</p>
+          <p v-if="runnerMsg" role="alert" class="text-xs text-failed">{{ runnerMsg }}</p>
           <p class="text-xs text-muted">
             A second Docker engine that builds drill sandboxes. Point it at a write-capable
             <code>drill-proxy</code>. The backup repo must be reachable from this host; see docs/socket-proxy.md.

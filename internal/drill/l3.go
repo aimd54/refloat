@@ -217,7 +217,7 @@ func (e *Engine) findNewestDump(ctx context.Context, subjects []mapping.Subject,
 		if err != nil || row == nil {
 			continue
 		}
-		runner, err := e.toolFor(*row)
+		runner, err := rc.tools.Open(row.Kind)
 		if err != nil {
 			return nil, nil, failf(FailInternal, "%v", err)
 		}

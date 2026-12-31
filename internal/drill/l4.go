@@ -1205,7 +1205,7 @@ func (e *Engine) resolveRestores(ctx context.Context, plan *l4Plan, rc *runConte
 		if err != nil || row == nil {
 			return failf(FailInternal, "repo %s not found", vol.Subject.RepoID)
 		}
-		runner, err := e.toolFor(*row)
+		runner, err := rc.tools.Open(row.Kind)
 		if err != nil {
 			return failf(FailInternal, "%v", err)
 		}
@@ -1248,7 +1248,7 @@ func (e *Engine) restoreVolumes(ctx context.Context, docker *DockerRunner, utilI
 		if err != nil || row == nil {
 			return failf(FailInternal, "repo %s not found", vol.Subject.RepoID)
 		}
-		runner, err := e.toolFor(*row)
+		runner, err := rc.tools.Open(row.Kind)
 		if err != nil {
 			return failf(FailInternal, "%v", err)
 		}

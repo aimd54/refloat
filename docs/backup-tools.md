@@ -84,7 +84,7 @@ damage too.
 |---|---|
 | restic | Only read verbs (`snapshots`, `stats`, `check`, `ls`, `dump`, `restore` into scratch), always with `--no-lock`. |
 | borg | Only `info`, `list`, `check`, `extract` and `export-tar`, always with `--bypass-lock`, so not even a lock file is written. Borg's cache and the keys of known repositories live under `<data>/borg`. |
-| kopia | Each repository is connected with `--readonly`, so kopia itself refuses any write to the storage, and with `--no-persist-credentials`, so the password is never written to disk. Connections live under `<data>/kopia`, with a cache per repository. A check uses an empty cache of its own. Kopia itself writes the storage credentials to the connection: Refloat empties the S3 ones, but the key of a B2 repository stays in that file, readable only by the user Refloat runs as. |
+| kopia | Each repository is connected with `--readonly`, so kopia itself refuses any write to the storage, and with `--no-persist-credentials`, so the password is never written to disk. Connections live under `<data>/kopia`, with a cache per repository. Kopia itself writes the storage credentials to the connection: Refloat empties the S3 ones, but the key of a B2 repository stays in that file, readable only by the user Refloat runs as. |
 
 For defense in depth, give Refloat a credential the storage itself
 treats as read-only or append-only.
@@ -107,9 +107,8 @@ treats as read-only or append-only.
 | Contents of your files | **not read** | read, against the stored checksums | **not read** |
 
 So a restic or kopia L1 passes when bytes inside a data file have changed
-and its size has not. L2 reads the contents of the files it samples, though
-kopia may take them from the cache of an earlier drill. To read everything,
-run the tool yourself now and then: `restic check --read-data`
+and its size has not. L2 reads the contents of the files it samples. To
+read everything, run the tool yourself now and then: `restic check --read-data`
 or `kopia snapshot verify --verify-files-percent=100`. Both read, and for
 remote storage download, the whole repository or every file of every
 snapshot: about 3 hours for 1 TB at 100 MB/s. In parts,
@@ -117,9 +116,27 @@ snapshot: about 3 hours for 1 TB at 100 MB/s. In parts,
 with `2/7` and so on, and `--verify-files-percent=5` a random 5% of the
 files.
 
-Each L1 reads the index and the folder listings from the repository again,
-in a cache that is removed afterwards. For remote storage that is a download
-of all of them per run.
+### Caches
+
+restic, borg and kopia keep a copy of what they read, and would answer from
+it when the repository itself is damaged or gone. So a drill does not use the
+caches that Refloat keeps for listing snapshots, under `<data>/restic-cache`,
+`<data>/borg` and `<data>/kopia`. Each run starts with an empty one, which
+its steps share, in `<data>/drill-scratch/<run>/tools`. What a drill checks
+or restores was therefore read from the repository during that drill.
+
+- **Size.** The cache holds the index and the folder listings, not the
+  contents of your files: about 2 MB for 20,000 files of 280 MB in all. It
+  grows with the number of files and has no limit of its own, and it does not
+  count in the drill's `max_scratch_mb`. While kopia reads a single file, such
+  as a database dump, a full copy of that file lies there too. The transcript
+  step `cache` and the metric `tool_cache_bytes` give the size at the end of
+  the run.
+- **Remote storage.** Every drill from L1 up downloads the index and the
+  listings it needs: 1.9 MB with restic and 1.3 MB with kopia in the example
+  above, where a filled cache left about 30 kB to download for an L2.
+- **Removal.** The folder goes when the run ends. If Refloat stopped during
+  the run, the next start removes it.
 
 ## Finding the binaries
 

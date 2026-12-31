@@ -119,7 +119,10 @@ func (h *harness) restoredFiles(t *testing.T) (store.DrillRun, map[string]string
 		if step != "restore" {
 			return
 		}
-		err := filepath.WalkDir(filepath.Join(h.engine.dataDir, "drill-scratch"), func(p string, d os.DirEntry, err error) error {
+		err := filepath.WalkDir(filepath.Join(h.engine.dataDir, scratchDir), func(p string, d os.DirEntry, err error) error {
+			if err == nil && d.IsDir() && d.Name() == toolStateDir {
+				return filepath.SkipDir
+			}
 			if err != nil || !d.Type().IsRegular() {
 				return err
 			}

@@ -20,14 +20,15 @@ tables. A dump that "restores" but contains no data **fails** the drill
 (`probe_failure`).
 
 An L1 pass says what it rests on: `L1 passed in 3s; restic checked 12
-snapshots, file contents not read`. Of the three tools only borg reads the
-stored data during a check; [what L1 reads](backup-tools.md#what-l1-reads)
-has the details. The transcript names the newest snapshot of each mapped
-path and when it was taken. The drill fails with `snapshot_missing` when a
-mapped path has no snapshot, even if the tool finds nothing wrong: an empty
-repository, or one that lost the records of its snapshots, passes the tool's
-check. A lost snapshot that leaves older ones behind cannot be told from a
-pruned one, so look at the date, or at the measured RPO.
+snapshots, file contents not read`. Of the three tools only borg reads
+the stored data during a check; [what L1
+reads](backup-tools.md#what-l1-reads) has the details. The transcript
+names the newest snapshot of each mapped path and when it was taken. The
+drill fails with `snapshot_missing` when a mapped path has no snapshot,
+even if the tool finds nothing wrong: an empty repository, or one that
+lost the records of its snapshots, passes the tool's check. A lost
+snapshot that leaves older ones behind cannot be told from a pruned one,
+so look at the date, or at the measured RPO.
 
 L2, L3 and L4 first read the snapshot list of every repository the
 service is mapped to, so a backup finished just before the drill is the
@@ -35,10 +36,12 @@ one restored, and a pruned snapshot is not chosen. The transcript names
 each chosen snapshot and when it was taken. A repository that cannot be
 listed, or does not answer within 5 minutes, fails the drill with
 `repo_unreachable`, or with `integrity_error` when the tool reports that
-files of the repository are lost. The time spent counts in the drill's budget. A
-snapshot path seen for the first time only becomes a mapping suggestion
-after the next scan. `refloat rehearse` reads the list once, before its
-drill, and the transcript tells when.
+files of the repository are lost or damaged. Everything a drill restores
+is read from the repository during the run, not from a
+[cache](backup-tools.md#caches) of an earlier one. The time spent counts
+in the drill's budget. A snapshot path seen for the first time only
+becomes a mapping suggestion after the next scan. `refloat rehearse`
+reads the list once, before its drill, and the transcript tells when.
 
 L3 and L4 take the newest dump they find. Files named `.sql`, `.sql.gz`,
 `.dump`, `.pgdump`, `.pg_dump` or `.backup` are dumps by their name. A
@@ -373,6 +376,9 @@ Per-drill overrides live in the drill's `budgets` JSON:
 
 `max_wall_clock` is a Go duration (`"45m"`, `"2h"`); `max_scratch_mb`
 is in MiB. Unknown keys are ignored.
+
+`max_scratch_mb` counts restored data, not the backup tool's
+[cache](backup-tools.md#caches).
 
 Defaults: 5 min (L0) / 20 min (L1) / 30 min (L2, L3) / 45 min (L4) wall,
 10 GiB scratch (20 GiB for L4, whose restores are full, not sampled),

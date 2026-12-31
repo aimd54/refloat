@@ -372,7 +372,7 @@ func TestFindNewestDumpBak(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dump, _, err := h.engine.findNewestDump(context.Background(), subjects, &runContext{evidence: rec}, c.loads)
+			dump, _, err := h.engine.findNewestDump(context.Background(), subjects, &runContext{evidence: rec, tools: h.engine.tools}, c.loads)
 			if c.want == "" {
 				if Classify(err) != FailSnapshotMissing {
 					t.Fatalf("findNewestDump() = %+v, %v; want a %s", dump, err, FailSnapshotMissing)

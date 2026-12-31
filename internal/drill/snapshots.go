@@ -50,7 +50,7 @@ func (e *Engine) refreshSnapshots(ctx context.Context, rc *runContext) error {
 			rc.evidence.Step("snapshots", fmt.Sprintf("using the snapshot list of repo %s read at %s", row.ID, read), "", nil)
 			continue
 		}
-		if _, err := e.toolFor(row); err != nil {
+		if _, err := e.tools.Open(row.Kind); err != nil {
 			return failf(FailInternal, "%v", err)
 		}
 		// Opening the repository registers its secrets with the evidence.
@@ -75,9 +75,14 @@ func (e *Engine) refreshSnapshots(ctx context.Context, rc *runContext) error {
 	return nil
 }
 
-// listSnapshots reads a repository's snapshot list from the tool itself, for
-// a check that needs the list and not the graph.
-func (e *Engine) listSnapshots(ctx context.Context, rc *runContext, row store.BackupRepo, tool backup.Tool, repo backup.Repo) ([]backup.Snapshot, error) {
+// listSnapshots reads a repository's snapshot list for a check, which needs
+// the list and not the graph. It uses the collector's tool: borg reads the
+// metadata of every archive to list any with an empty cache.
+func (e *Engine) listSnapshots(ctx context.Context, rc *runContext, row store.BackupRepo, repo backup.Repo) ([]backup.Snapshot, error) {
+	tool, err := e.tools.Open(row.Kind)
+	if err != nil {
+		return nil, failf(FailInternal, "%v", err)
+	}
 	listCtx, cancel := context.WithTimeout(ctx, e.listTimeout)
 	defer cancel()
 	snaps, err := tool.Snapshots(listCtx, repo)

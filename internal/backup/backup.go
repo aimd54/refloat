@@ -117,8 +117,8 @@ type Lister interface {
 // Tool is a backup tool, driven read-only.
 type Tool interface {
 	Lister
-	// Check verifies the repository's structure (drill L1), from the
-	// repository itself rather than from a cache of an earlier run.
+	// Check verifies the repository's structure (drill L1). A tool may
+	// answer from a cache that an earlier call on the same Tool filled.
 	Check(ctx context.Context, repo Repo) (CheckResult, error)
 	// Ls lists up to limit files of a snapshot.
 	Ls(ctx context.Context, repo Repo, snapshotID string, limit int) ([]LsEntry, error)

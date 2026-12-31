@@ -15,7 +15,6 @@ import (
 
 	"github.com/robfig/cron/v3"
 
-	"github.com/aimd54/refloat/internal/backup"
 	"github.com/aimd54/refloat/internal/backup/tools"
 	"github.com/aimd54/refloat/internal/closure"
 	"github.com/aimd54/refloat/internal/graph"
@@ -99,8 +98,9 @@ func NewEngine(st *store.Store, g *graph.Service, box *secret.Box, bus Publisher
 // notifications) stays real. Only the demo mode sets one.
 type Simulator func(ctx context.Context, level int, service string, step func(name, detail string)) error
 
-// SetTools shares the backup tool opener with the collector, so both use
-// the same tool state (kopia's connections).
+// SetTools shares the backup tool opener with the collector. Drills list
+// snapshots with it; what they check and restore, they read with an opener
+// of their own (runContext.tools).
 func (e *Engine) SetTools(o *tools.Opener) { e.tools = o }
 
 // SetRefresher makes L2, L3 and L4 read the snapshot lists of their
@@ -142,6 +142,9 @@ func ValidateSchedule(expr string) error {
 func (e *Engine) Start(ctx context.Context) {
 	if err := e.closeInterrupted(ctx); err != nil {
 		e.log.Warn("interrupted drill runs not closed", "err", err)
+	}
+	if err := e.removeLeftScratch(); err != nil {
+		e.log.Warn("scratch of interrupted drills not removed", "err", err)
 	}
 	if err := e.gcOrphans(ctx); err != nil {
 		e.log.Warn("drill orphan GC failed (drill runner unavailable?)", "err", err)
@@ -271,11 +274,12 @@ func (e *Engine) executeCtx(parent context.Context, d store.Drill, trigger strin
 		return
 	}
 	evidence.onStep = e.progress
-	workspace := filepath.Join(e.dataDir, "drill-scratch", run.ID)
+	workspace := filepath.Join(e.dataDir, scratchDir, run.ID)
 	_ = os.MkdirAll(workspace, 0o700)
 	defer os.RemoveAll(workspace)
 
-	rc := &runContext{drill: d, service: *svc, budgets: budgets, evidence: evidence, metrics: map[string]any{}, workspace: workspace, outside: e.outside}
+	rc := &runContext{drill: d, service: *svc, budgets: budgets, evidence: evidence, metrics: map[string]any{}, workspace: workspace, outside: e.outside,
+		tools: tools.New(e.st, filepath.Join(workspace, toolStateDir))}
 	evidence.Step("start", fmt.Sprintf("drill L%d for service %s (trigger %s, budget %s)",
 		d.Level, svc.Name, trigger, budgets.MaxWallClock), "", nil)
 
@@ -302,6 +306,7 @@ func (e *Engine) executeCtx(parent context.Context, d store.Drill, trigger strin
 		runErr = failf(FailInternal, "level %d not implemented in this version", d.Level)
 	}
 	elapsed := time.Since(start)
+	recordToolState(rc)
 
 	status, failureKind, summary := "passed", "", fmt.Sprintf("L%d passed in %s", d.Level, elapsed.Round(time.Second))
 	if runErr != nil {
@@ -336,9 +341,4 @@ func (e *Engine) executeCtx(parent context.Context, d store.Drill, trigger strin
 			e.notifier.DrillFinished(*final, d, *svc)
 		}
 	}
-}
-
-// toolFor opens the backup tool for a repository's kind.
-func (e *Engine) toolFor(row store.BackupRepo) (backup.Tool, error) {
-	return e.tools.Open(row.Kind)
 }

@@ -175,7 +175,10 @@ func (r *Runner) connect(ctx context.Context, repo backup.Repo) error {
 	}
 	args := append([]string{"repository", "connect", st.Type}, st.Args...)
 	args = append(args, "--readonly", "--no-persist-credentials", "--max-list-cache-duration=0s",
-		"--cache-directory="+r.cacheDir(repo))
+		"--cache-directory="+r.cacheDir(repo),
+		// A restore reads each file once: only its folders and the index
+		// are worth keeping. A size of 0 would turn these caches off too.
+		"--content-cache-size-mb=1", "--content-cache-size-limit-mb=1")
 	if _, err := r.exec(ctx, repo, args...); err != nil {
 		return err
 	}
@@ -350,10 +353,11 @@ var (
 
 // Check verifies that the directories of every snapshot can be read and
 // that the storage holds the packs behind every file, at the size the index
-// expects. It connects anew with an empty cache, since kopia answers from
-// its cache for an index or a directory it has read before. kopia opens no
-// pack of file data and goes on trying to list a folder it may not read, so
-// Check first opens the files of a local repository, all but the logs.
+// expects. kopia answers from the Runner's cache for an index or a directory
+// it has read before, so only a new Runner checks the repository itself.
+// kopia opens no pack of file data and goes on trying to list a folder it
+// may not read, so Check first opens the files of a local repository, all
+// but the logs.
 func (r *Runner) Check(ctx context.Context, repo backup.Repo) (backup.CheckResult, error) {
 	res := backup.CheckResult{Verified: -1, Units: "objects"}
 	if local := repo.LocalDir(); local != "" {
@@ -366,19 +370,12 @@ func (r *Runner) Check(ctx context.Context, repo backup.Repo) (backup.CheckResul
 		}
 		res.Output = fmt.Sprintf("opened %d files of the repository without reading them\n", opened)
 	}
-	dir := filepath.Join(r.ConfigDir, "check-"+repoKey(repo))
-	// An interrupted check leaves its cache behind.
-	if err := os.RemoveAll(dir); err != nil {
-		return res, err
-	}
-	defer os.RemoveAll(dir)
-	fresh := &Runner{Bin: r.Bin, ConfigDir: dir}
-	if err := fresh.connect(ctx, repo); err != nil {
+	if err := r.connect(ctx, repo); err != nil {
 		res.Output = err.Error()
 		return res, err
 	}
 	verify := func(kind string) (string, error) {
-		cmd := fresh.command(ctx, repo, kind, "verify")
+		cmd := r.command(ctx, repo, kind, "verify")
 		var out bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &out
 		err := cmd.Run()

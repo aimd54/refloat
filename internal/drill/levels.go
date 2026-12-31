@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/aimd54/refloat/internal/backup"
+	"github.com/aimd54/refloat/internal/backup/tools"
 	"github.com/aimd54/refloat/internal/closure"
 	"github.com/aimd54/refloat/internal/collect/resticcol"
 	"github.com/aimd54/refloat/internal/composegen"
@@ -34,8 +35,13 @@ type runContext struct {
 	evidence  *Recorder
 	metrics   map[string]any
 	workspace string // scratch dir, removed after the run
-	outside   []closure.Outside
-	chosen    map[mapping.Subject]snapshotChoice
+
+	// tools keeps its caches in the workspace, empty at the start: what a
+	// drill checks and restores comes from the repository during the run.
+	tools *tools.Opener
+
+	outside []closure.Outside
+	chosen  map[mapping.Subject]snapshotChoice
 }
 
 // --- L0: config resurrection -------------------------------------------
@@ -100,7 +106,7 @@ func (e *Engine) runL1(ctx context.Context, rc *runContext) error {
 	}
 	var notes []string
 	for _, row := range repos {
-		runner, err := e.toolFor(row)
+		runner, err := rc.tools.Open(row.Kind)
 		if err != nil {
 			return failf(FailInternal, "%v", err)
 		}
@@ -111,7 +117,7 @@ func (e *Engine) runL1(ctx context.Context, rc *runContext) error {
 		// Listed before the check, which then covers every snapshot listed.
 		// The check explains a repository that cannot be read better than
 		// the list does, so a failed list is reported after it.
-		snaps, listErr := e.listSnapshots(ctx, rc, row, runner, *repo)
+		snaps, listErr := e.listSnapshots(ctx, rc, row, *repo)
 
 		res, err := runner.Check(ctx, *repo)
 		rc.evidence.Step("check", kindName(row)+" check on repo "+row.ID, repo.Scrub(res.Output), err)
@@ -195,7 +201,7 @@ func (e *Engine) runL2(ctx context.Context, rc *runContext) error {
 		if err != nil || row == nil {
 			return failf(FailInternal, "repo %s not found", subj.RepoID)
 		}
-		runner, err := e.toolFor(*row)
+		runner, err := rc.tools.Open(row.Kind)
 		if err != nil {
 			return failf(FailInternal, "%v", err)
 		}
@@ -456,7 +462,7 @@ var (
 	// neither.
 	deniedPath = regexp.MustCompile(`(?:open|stat|lstat|readdir) (\S[^\n]*?): permission denied|PermissionError: \[Errno 13\] Permission denied: '([^'\n]+)'`)
 	// damageFound matches what the tools print about bytes they did read.
-	damageFound = regexp.MustCompile(`(?i)invalid data returned|ciphertext verification failed|data integrity error|error decrypting|missing blob`)
+	damageFound = regexp.MustCompile(`(?i)invalid data returned|ciphertext verification failed|data integrity error|error decrypting|invalid checksum|missing blob`)
 )
 
 // lostFile matches a line about a file that the repository should hold and
@@ -480,9 +486,9 @@ func lostData(out string) string {
 }
 
 // listFailure tells a repository that cannot be read from one whose
-// content could not be listed because files are lost.
+// content could not be listed because files are lost or damaged.
 func listFailure(err error) string {
-	if lostData(err.Error()) != "" {
+	if lostData(err.Error()) != "" || damageFound.MatchString(err.Error()) {
 		return FailIntegrity
 	}
 	return FailRepoUnreachable

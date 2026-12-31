@@ -138,6 +138,17 @@ or with `pg_dumpall --globals-only` beside `pg_dump`. The names are
 listed in the metrics under `db_missing_roles`, and the transcript
 records a `check:db-roles` step for each server.
 
+### Files that hold a secret
+
+A variable such as `POSTGRES_PASSWORD_FILE` points to a file, usually a
+Compose secret, that is mounted on its own and not restored. When a
+container does not start for lack of it, the drill fails with
+`start_failure`, and the summary names the variable and the file. Refloat
+hides the value of a variable whose name looks like a secret's, path
+included, so such a container cannot be drilled even when the file is in a
+backup. With the plain variable (`POSTGRES_PASSWORD`), the drill uses a
+placeholder.
+
 Refusals of `pg_isready` and of clients inside the database container
 are ignored, because healthchecks and wait loops run without a real
 role. PostgreSQL 11 and older do not log which program connected: there

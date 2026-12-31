@@ -282,7 +282,8 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 			if ctx.Err() != nil {
 				return failf(FailBudget, "budget exceeded while waiting for %s", ct.Name)
 			}
-			if missing := ct.missingDatabaseName(docker.LogsTail(ctx, ctID, "10")); missing != "" {
+			log := docker.LogsTail(ctx, ctID, "10")
+			if missing := cmp.Or(ct.missingDatabaseName(log), plan.missingFile(ct, log)); missing != "" {
 				return failf(FailStart, "%s did not start: %s", ct.Name, missing)
 			}
 			return failf(FailStart, "%s did not become ready: %v", ct.Name, err)

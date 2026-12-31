@@ -44,6 +44,11 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
 		}
 		maps.Copy(out, m)
 	}
+	for key, raw := range out {
+		if shown, ok := shownSettings[key]; ok {
+			out[key] = shown(raw)
+		}
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -57,6 +62,17 @@ func (s *Server) handlePutSetting(w http.ResponseWriter, r *http.Request) {
 	if err := readJSON(w, r, &value); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
+	}
+	if check, ok := checkedSettings[key]; ok {
+		stored, err := s.st.SettingsByPrefix(key)
+		if err != nil {
+			s.internalErr(w, "read setting", err)
+			return
+		}
+		if value, err = check(value, stored[key]); err != nil {
+			writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
+			return
+		}
 	}
 	if err := s.st.PutSettingRaw(key, value); err != nil {
 		s.internalErr(w, "write setting", err)

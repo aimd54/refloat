@@ -273,6 +273,11 @@ paths:
   /api/v1/settings:
     get:
       summary: All user-editable settings (never secrets)
+      description: >
+        A password in an address is shown as [REDACTED], and so is all that
+        follows the scheme when it is not clear where the password ends. That covers
+        docker_host in drill.runners and drill.runner, host in
+        collector.docker, and url in notify.ntfy.
       responses:
         "200":
           description: Map of settings key to JSON value
@@ -553,16 +558,32 @@ paths:
 
   /api/v1/settings/{key}:
     put:
-      summary: Write a setting within the editable namespaces
+      summary: Write a setting
+      description: >
+        An address sent back exactly as GET /api/v1/settings shows it keeps
+        the stored one, password included; a changed address that still
+        holds [REDACTED] is refused. A new Docker address is
+        tcp://host:port or unix:///path, without a user or a password, in
+        drill.runners, drill.runner and collector.docker. drill.runners is
+        {"profiles": [{"name", "docker_host"}]}, with at most 50 runners and
+        unique names of at most 64 characters, "local" excepted. Runners
+        that are stored already are accepted as they are. notify.ntfy takes
+        an http or https URL.
       parameters:
-        - { name: key, in: path, required: true, schema: { type: string } }
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
       requestBody:
         required: true
         content:
           application/json:
             schema: {}
       responses:
-        "200": { description: Stored }
+        "200":
+          description: Stored
+        "400": { description: The value is not valid; the message never quotes it }
         "403": { description: Key outside the editable namespaces }
 
   /api/v1/runbook/exports:

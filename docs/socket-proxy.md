@@ -167,6 +167,10 @@ engines)": the name `drill-box` and the Docker host
 { "profiles": [ { "name": "drill-box", "docker_host": "tcp://172.25.0.1:12375" } ] }
 ```
 
+A Docker host is `tcp://host:port` or `unix:///path/to/docker.sock`,
+without a user or a password: Docker would not send them. Names are unique,
+and `local` is the default runner's. An invalid runner is not saved.
+
 Over WireGuard, or on a trusted, isolated segment, the proxy can listen on
 the drill-box's address there instead (`"192.0.2.50:2375:2375"`, a
 documentation address), with `tcp://192.0.2.50:2375` as the Docker host.

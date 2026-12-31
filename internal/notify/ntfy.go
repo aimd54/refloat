@@ -10,11 +10,15 @@ package notify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
+
+	"github.com/aimd54/refloat/internal/secret"
 )
 
 // NtfyConfig lives under settings key "notify.ntfy". The access token
@@ -34,13 +38,35 @@ type Message struct {
 	Tags     []string `json:"tags,omitempty"`
 }
 
+var (
+	errServerURL = errors.New("the ntfy server URL is not valid (a user or a password in it must be URL-encoded)")
+	errRedirect  = errors.New("the server redirects to another address; use that one as the server URL if you trust it")
+)
+
+// followSameServer follows a redirect that sends the message again to the
+// same host and port, or to HTTPS on the same host. The credentials go to
+// no other server.
+func followSameServer(req *http.Request, via []*http.Request) error {
+	from := via[len(via)-1]
+	same := req.URL.Scheme == from.URL.Scheme && req.URL.Host == from.URL.Host
+	upgrade := from.URL.Scheme == "http" && req.URL.Scheme == "https" && req.URL.Hostname() == from.URL.Hostname()
+	if req.Method != from.Method || !same && !upgrade || len(via) > 3 {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
+
 // sendNtfy publishes one message: POST <url>/<topic> with the body as
 // payload and metadata in headers, per the ntfy HTTP contract.
 func sendNtfy(ctx context.Context, client *http.Client, cfg NtfyConfig, token string, m Message) error {
 	endpoint := strings.TrimRight(cfg.URL, "/") + "/" + cfg.Topic
+	// The errors of the client quote the URL, which may hold a password.
+	if !secret.ClearServer(cfg.URL) {
+		return errServerURL
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(m.Body))
 	if err != nil {
-		return err
+		return errServerURL
 	}
 	req.Header.Set("Title", m.Title)
 	if m.Priority != "" {
@@ -55,11 +81,23 @@ func sendNtfy(ctx context.Context, client *http.Client, cfg NtfyConfig, token st
 
 	sendCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	resp, err := client.Do(req.WithContext(sendCtx))
+	c := *client
+	c.CheckRedirect = followSameServer
+	resp, err := c.Do(req.WithContext(sendCtx))
 	if err != nil {
-		return err
+		if strings.Contains(err.Error(), "failed to parse Location header") {
+			return errRedirect
+		}
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
+		return fmt.Errorf("the ntfy server cannot be reached: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return fmt.Errorf("ntfy returned %d: %w", resp.StatusCode, errRedirect)
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
 		return fmt.Errorf("ntfy returned %d: %s", resp.StatusCode, strings.TrimSpace(string(snippet)))

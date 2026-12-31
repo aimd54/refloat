@@ -3,7 +3,11 @@
 
 package store
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/aimd54/refloat/internal/secret"
+)
 
 type Notification struct {
 	ID        int64           `json:"id"`
@@ -70,6 +74,7 @@ func scanNotification(rows rowScanner) (Notification, error) {
 	if err := rows.Scan(&n.ID, &n.Ts, &n.Kind, &payload, &delivered, &n.Error); err != nil {
 		return Notification{}, err
 	}
+	n.Error = secret.SanitizeValue(n.Error)
 	n.Payload = json.RawMessage(payload)
 	n.Delivered = delivered != 0
 	return n, nil

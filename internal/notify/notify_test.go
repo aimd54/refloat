@@ -244,3 +244,92 @@ func TestWeeklyDigest(t *testing.T) {
 }
 
 func containsStr(haystack, needle string) bool { return strings.Contains(haystack, needle) }
+
+func TestDeliveryErrorsHoldNoCredentials(t *testing.T) {
+	for addr, want := range map[string]string{
+		"https://bob:hun/ter2@ntfy.internal":   "ntfy server URL is not valid",
+		"https://bob:hun%zzter2@ntfy.internal": "ntfy server URL is not valid",
+		"https://bob:12/hunter2@ntfy.internal": "ntfy server URL is not valid",
+		"http://bob:hunter2@127.0.0.1:1":       "cannot be reached: dial tcp 127.0.0.1:1",
+		"http://hunter2@127.0.0.1:1":           "cannot be reached: dial tcp 127.0.0.1:1",
+	} {
+		n, st, _ := fixture(t)
+		if err := st.PutSetting("notify.ntfy", NtfyConfig{URL: addr, Topic: "t"}); err != nil {
+			t.Fatal(err)
+		}
+		err := n.SendTest(context.Background())
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "hun") {
+			t.Errorf("%s: error %v", addr, err)
+		}
+		logged, _ := st.ListNotifications(1)
+		if len(logged) != 1 || logged[0].Error != err.Error() {
+			t.Errorf("%s: logged %+v", addr, logged)
+		}
+	}
+}
+
+func TestLoggedErrorsAreMaskedWhenRead(t *testing.T) {
+	_, st, _ := fixture(t)
+	if err := st.LogNotification("test", json.RawMessage("{}"), false, `Post "https://bob:***@ss/word@ntfy.internal/t": EOF`); err != nil {
+		t.Fatal(err)
+	}
+	logged, err := st.ListNotifications(1)
+	if err != nil || len(logged) != 1 || logged[0].Error != `Post "https://bob:[REDACTED]@ntfy.internal/t": EOF` {
+		t.Errorf("logged %+v, %v", logged, err)
+	}
+}
+
+// TestRedirects checks that the token stays with the configured server and
+// that a message is not reported as sent when it is lost.
+func TestRedirects(t *testing.T) {
+	other := &sink{}
+	otherServer := httptest.NewServer(other.handler())
+	defer otherServer.Close()
+	for _, c := range []struct {
+		name, location string
+		status         int
+		delivered      bool
+	}{
+		{"another server", strings.Replace(otherServer.URL, "//", "//bob:hunter2@", 1) + "/t", 307, false},
+		{"another server, permanently", otherServer.URL + "/t", 308, false},
+		{"another server, as GET", otherServer.URL + "/t", 302, false},
+		{"unreadable", "http://bob:hun/ter2@h/", 307, false},
+		{"same server, as GET", "/moved", 302, false},
+		{"same server", "/moved", 307, true},
+		{"loop", "", 307, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			n, st, _ := fixture(t)
+			var moved []string
+			first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/moved" {
+					moved = append(moved, r.Method+" "+r.Header.Get("Authorization"))
+					return
+				}
+				location := c.location
+				if location == "" {
+					location = r.URL.Path
+				}
+				w.Header().Set("Location", location)
+				w.WriteHeader(c.status)
+			}))
+			defer first.Close()
+			if err := st.PutSetting("notify.ntfy", NtfyConfig{URL: first.URL, Topic: "t"}); err != nil {
+				t.Fatal(err)
+			}
+			err := n.SendTest(context.Background())
+			if c.delivered {
+				if err != nil || len(moved) != 1 || moved[0] != "POST Bearer token-123" {
+					t.Errorf("error %v, received %q", err, moved)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "redirects to another address") || strings.Contains(err.Error(), "hun") || strings.Contains(err.Error(), "127.0.0.1") {
+				t.Errorf("error = %v", err)
+			}
+			if got := other.all(); len(got) != 0 || len(moved) != 0 {
+				t.Errorf("the other address received %+v %q", got, moved)
+			}
+		})
+	}
+}

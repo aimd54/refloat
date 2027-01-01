@@ -7,10 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/aimd54/refloat/internal/secret"
@@ -61,7 +59,7 @@ func (r Repo) Scrub(text string) string {
 	// separator, however short.
 	if head := secret.AddressPassword(r.URI); head != "" {
 		head = head[:strings.IndexAny(head+"/", "/?#")]
-		pairs = append(pairs, `":`+quoted(head)+`" after host`, `":`+secret.Redacted+`" after host`)
+		pairs = append(pairs, `":`+secret.Quoted(head)+`" after host`, `":`+secret.Redacted+`" after host`)
 	}
 	for _, f := range r.Secrets() {
 		pairs = append(pairs, f, secret.Redacted)
@@ -88,11 +86,7 @@ func (r Repo) Secrets() []string {
 		if len(v) < minLen {
 			return
 		}
-		add(0, v, url.QueryEscape(v), url.PathEscape(v), url.UserPassword("", v).String()[1:], quoted(v))
-		add(minSecretPart, strings.TrimSpace(v), jsonEscaped(v))
-		if d, err := url.PathUnescape(v); err == nil {
-			add(minSecretPart, d, quoted(d), jsonEscaped(d))
-		}
+		add(0, secret.Forms(v, minSecretPart)...)
 	}
 
 	addValue(0, r.Password)
@@ -110,21 +104,6 @@ func (r Repo) Secrets() []string {
 	}
 	sort.SliceStable(forms, func(i, j int) bool { return len(forms[i]) > len(forms[j]) })
 	return forms
-}
-
-// quoted returns v as it stands inside a Go string literal.
-func quoted(v string) string {
-	q := strconv.Quote(v)
-	return q[1 : len(q)-1]
-}
-
-// jsonEscaped returns v as it stands inside a JSON string.
-func jsonEscaped(v string) string {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return ""
-	}
-	return string(raw[1 : len(raw)-1])
 }
 
 // Retrying marks the line restic writes before each new attempt.

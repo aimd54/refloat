@@ -47,6 +47,11 @@ func withPort(c dockercol.ContainerInfo, container, host int) dockercol.Containe
 	return c
 }
 
+func withRandomPort(c dockercol.ContainerInfo, container int) dockercol.ContainerInfo {
+	c.Ports = append(c.Ports, dockercol.PortInfo{Proto: "tcp", ContainerPort: container, Random: true})
+	return c
+}
+
 func withEnv(c dockercol.ContainerInfo, name, value string) dockercol.ContainerInfo {
 	c.Env = append(c.Env, dockercol.EnvVar{Name: name, Value: value})
 	return c
@@ -159,6 +164,12 @@ func TestFindOutside(t *testing.T) {
 		{
 			"unlabelled proxy on the host network", []dockercol.ContainerInfo{
 				withPort(web("app_default"), 80, 8080), ct("edge", "nginx", "nginx:1", "host"), ct("other", "agent", "demo/agent:1", "host"),
+			}, nil,
+			[]string{"edge/nginx|web|true|runs on the host network and may be the proxy in front of web"}, 0,
+		},
+		{
+			"host proxy in front of a stopped app with a random port", []dockercol.ContainerInfo{
+				stopped(withRandomPort(web("app_default"), 80)), ct("edge", "nginx", "nginx:1", "host"),
 			}, nil,
 			[]string{"edge/nginx|web|true|runs on the host network and may be the proxy in front of web"}, 0,
 		},

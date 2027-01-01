@@ -50,6 +50,7 @@ type containerAttrs struct {
 		ContainerPort int    `json:"container_port"`
 		HostIP        string `json:"host_ip"`
 		HostPort      int    `json:"host_port"`
+		Random        bool   `json:"random"`
 	} `json:"ports"`
 }
 
@@ -166,10 +167,13 @@ func Generate(st *store.Store, serviceID string) (*Result, error) {
 		portSet := map[string]bool{}
 		var portList []string
 		for _, p := range attrs.Ports {
-			if p.HostPort == 0 {
+			if p.HostPort == 0 && !p.Random {
 				continue
 			}
 			entry := fmt.Sprintf("%d:%d/%s", p.HostPort, p.ContainerPort, p.Proto)
+			if p.Random {
+				entry = fmt.Sprintf("%d/%s", p.ContainerPort, p.Proto)
+			}
 			if !portSet[entry] {
 				portSet[entry] = true
 				portList = append(portList, entry)

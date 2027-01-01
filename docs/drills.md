@@ -173,6 +173,10 @@ seconds. A container that exits before then fails the drill, and the
 result quotes its exit code and last log lines. A one-shot container, one
 that was not running when Refloat observed it, may exit with code 0.
 
+The stack does not have to run when Refloat observes it: a stopped or
+created container gives the same ports, mounts and networks as a running
+one.
+
 ### What L4 does not prove
 
 A passing L4 means the stack can be rebuilt from your backups and

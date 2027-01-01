@@ -93,8 +93,9 @@ type ContainerNetwork struct {
 type PortInfo struct {
 	Proto         string `json:"proto"`
 	ContainerPort int    `json:"container_port"`
-	HostIP        string `json:"host_ip,omitempty"`
-	HostPort      int    `json:"host_port,omitempty"` // 0 = exposed, not published
+	HostIP        string `json:"host_ip,omitempty"`   // as configured; empty = every address
+	HostPort      int    `json:"host_port,omitempty"` // 0 = not published, or Random and not known yet
+	Random        bool   `json:"random,omitempty"`    // published on a port the engine picks at each start
 }
 
 type VolumeInfo struct {

@@ -49,7 +49,7 @@ func observe(ctx context.Context, ws *workspace, opts Options, source dockerEndp
 		}
 		return store.Service{}, nil, fmt.Errorf(
 			"no container on the source engine carries the label com.docker.compose.project=%s (compose projects seen: %s); "+
-				"the stack must be running (or at least created) there", opts.Project, seen)
+				"the stack must exist there: running, stopped or created", opts.Project, seen)
 	}
 	svc, _, err := ws.st.EnsureServiceAuto(strings.ToLower(opts.Project))
 	if err != nil {

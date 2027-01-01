@@ -86,6 +86,7 @@ func fixture(t *testing.T, now time.Time) (*Generator, *store.Store, string) {
 		}
 	}
 	mustEdge(webID, epID, graph.EdgeExposes)
+	mustEdge(redisID, epID, graph.EdgeExposes)    // declares the same host port
 	mustEdge(webID, dbID, graph.EdgeDependsOn)    // intra-service: must not create a cycle
 	mustEdge(webID, redisID, graph.EdgeDependsOn) // cross-service: app boots after redis
 
@@ -173,6 +174,10 @@ func TestGenerate(t *testing.T) {
 		strings.Join(doc.BootOrder[0].Services, ",") != "redis" ||
 		strings.Join(doc.BootOrder[1].Services, ",") != "app" {
 		t.Errorf("boot order = %+v", doc.BootOrder)
+	}
+
+	if len(doc.Endpoints) != 1 || doc.Endpoints[0].Service != "app, redis" {
+		t.Errorf("endpoints = %+v; want one that names both services", doc.Endpoints)
 	}
 
 	var app ServiceChapter

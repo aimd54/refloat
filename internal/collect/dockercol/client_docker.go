@@ -4,15 +4,19 @@
 package dockercol
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 )
 
@@ -130,6 +134,7 @@ func (d *dockerClient) Snapshot(ctx context.Context) (*Snapshot, error) {
 		}
 		snap.Networks = append(snap.Networks, ni)
 	}
+	unpublishInternal(snap)
 
 	// A drill may have created a container, and its anonymous volumes,
 	// after the first list of containers.
@@ -257,28 +262,98 @@ func toContainerInfo(insp container.InspectResponse) ContainerInfo {
 			}
 			ci.Networks = append(ci.Networks, cn)
 		}
-		for port, bindings := range insp.NetworkSettings.Ports {
-			pi := PortInfo{Proto: string(port.Proto()), ContainerPort: int(port.Num())}
-			if len(bindings) == 0 {
-				ci.Ports = append(ci.Ports, pi)
-				continue
-			}
-			for _, b := range bindings {
-				bound := pi
-				if b.HostIP.IsValid() {
-					bound.HostIP = b.HostIP.String()
-				}
-				fmt.Sscanf(b.HostPort, "%d", &bound.HostPort)
-				ci.Ports = append(ci.Ports, bound)
-			}
-		}
-		sort.Slice(ci.Ports, func(i, j int) bool {
-			a, b := ci.Ports[i], ci.Ports[j]
-			if a.ContainerPort != b.ContainerPort {
-				return a.ContainerPort < b.ContainerPort
-			}
-			return a.HostPort < b.HostPort
-		})
 	}
+	ci.Ports = containerPorts(insp)
 	return ci
+}
+
+// containerPorts lists a container's ports from its configuration, which
+// a stopped container keeps. The engine's live bindings only add the host
+// ports that it picked itself.
+func containerPorts(insp container.InspectResponse) []PortInfo {
+	if insp.Config == nil || insp.HostConfig == nil {
+		return nil
+	}
+	// No port belongs to the container in these modes.
+	if mode := insp.HostConfig.NetworkMode; mode.IsHost() || mode.IsNone() || mode.IsContainer() {
+		return nil
+	}
+	bindings := network.PortMap{}
+	for port := range insp.Config.ExposedPorts {
+		bindings[port] = nil
+		if insp.HostConfig.PublishAllPorts {
+			bindings[port] = []network.PortBinding{{}}
+		}
+	}
+	for port, configured := range insp.HostConfig.PortBindings {
+		if len(configured) > 0 {
+			bindings[port] = configured
+		}
+	}
+	var ports []PortInfo
+	for port, configured := range bindings {
+		base := PortInfo{Proto: string(port.Proto()), ContainerPort: int(port.Num())}
+		if len(configured) == 0 {
+			ports = append(ports, base)
+			continue
+		}
+		var live []network.PortBinding
+		if insp.NetworkSettings != nil {
+			live = insp.NetworkSettings.Ports[port]
+		}
+		var picked []int
+		for _, b := range configured {
+			p := base
+			if b.HostIP.IsValid() {
+				p.HostIP = b.HostIP.String()
+			}
+			// Empty or a range: the engine picks a port at each start.
+			fixed, err := strconv.Atoi(b.HostPort)
+			p.HostPort, p.Random = fixed, err != nil || fixed == 0
+			if p.Random {
+				p.HostPort = pickedPort(live, b.HostIP, picked)
+				picked = append(picked, p.HostPort)
+			}
+			ports = append(ports, p)
+		}
+	}
+	slices.SortFunc(ports, func(a, b PortInfo) int {
+		return cmp.Or(cmp.Compare(a.ContainerPort, b.ContainerPort), strings.Compare(a.Proto, b.Proto),
+			strings.Compare(a.HostIP, b.HostIP), cmp.Compare(a.HostPort, b.HostPort))
+	})
+	return ports
+}
+
+// pickedPort returns the host port that the engine bound on ip, any
+// address when ip is unset, and that is not in taken. It is 0 while the
+// container has no live binding.
+func pickedPort(live []network.PortBinding, ip netip.Addr, taken []int) int {
+	for _, b := range live {
+		if ip.IsValid() && b.HostIP != ip {
+			continue
+		}
+		if port, err := strconv.Atoi(b.HostPort); err == nil && !slices.Contains(taken, port) {
+			return port
+		}
+	}
+	return 0
+}
+
+// unpublishInternal clears the host side of the ports of containers
+// attached to internal networks only: the engine never binds it.
+func unpublishInternal(s *Snapshot) {
+	internal := map[string]bool{}
+	for _, n := range s.Networks {
+		internal[n.Name] = n.Internal
+	}
+	for i := range s.Containers {
+		ct := &s.Containers[i]
+		if len(ct.Networks) == 0 || slices.ContainsFunc(ct.Networks, func(n ContainerNetwork) bool { return !internal[n.Name] }) {
+			continue
+		}
+		for j, p := range ct.Ports {
+			ct.Ports[j] = PortInfo{Proto: p.Proto, ContainerPort: p.ContainerPort}
+		}
+		ct.Ports = slices.Compact(ct.Ports)
+	}
 }

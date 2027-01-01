@@ -67,6 +67,7 @@ type engineContainer struct {
 		Proto         string `json:"proto"`
 		ContainerPort int    `json:"container_port"`
 		HostPort      int    `json:"host_port"`
+		Random        bool   `json:"random"`
 	} `json:"ports"`
 
 	networks map[string]bool
@@ -123,7 +124,7 @@ func (c *engineContainer) frontPort() string {
 
 func (c *engineContainer) publishesPort() bool {
 	for _, p := range c.Ports {
-		if p.HostPort > 0 {
+		if p.HostPort > 0 || p.Random {
 			return true
 		}
 	}

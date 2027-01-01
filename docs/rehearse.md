@@ -1,14 +1,14 @@
 # Rehearse a migration in one command
 
 `refloat rehearse` checks that your backups would bring an app back on
-a new box, before you depend on them. It reads one running compose
-project, finds what your restic, borg or kopia repositories hold for
-each of its mounts, rebuilds the whole stack from those backups in a
-sandbox (an egress-denied network, `rf-drill-` objects only, nothing
-published), boots it in dependency order, probes it, and prints the
-verdict, the timings and the **recovery closure report**: what a real
-restore still needs that no backup contains. It needs no server and no
-account, and it only reads the running stack.
+a new box, before you depend on them. It reads one compose project
+(running, stopped or only created), finds what your restic, borg or
+kopia repositories hold for each of its mounts, rebuilds the whole stack
+from those backups in a sandbox (an egress-denied network, `rf-drill-`
+objects only, nothing published), boots it in dependency order, probes
+it, and prints the verdict, the timings and the **recovery closure
+report**: what a real restore still needs that no backup contains. It
+needs no server and no account, and it only reads the stack.
 
 You need:
 

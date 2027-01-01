@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"time"
 
@@ -70,6 +71,7 @@ func (c *Collector) Run(ctx context.Context) (collect.Summary, error) {
 	// before anything is persisted; nothing below this block may touch
 	// pre-redaction data.
 	inferred := inferDependencies(snap)
+	c.keepRandomPorts(snap)
 	Redact(snap)
 
 	payload, err := json.Marshal(snap)
@@ -227,11 +229,17 @@ func (c *Collector) upsertGraph(ts string, s *Snapshot, inferred []InferredEdge)
 			if p.HostPort == 0 {
 				continue
 			}
-			epID, err := up(graph.KindEndpoint, nkEndpoint(s.EngineID, p), map[string]any{
-				"host_ip": p.HostIP, "host_port": p.HostPort, "proto": p.Proto, "container_port": p.ContainerPort,
-			})
-			if err != nil {
-				return collect.Summary{}, err
+			// Several bindings can share one endpoint: 0.0.0.0 and ::, or
+			// a stopped container and the one that replaced it.
+			epID, ok := ids[nkEndpoint(s.EngineID, p)]
+			if !ok {
+				var err error
+				epID, err = up(graph.KindEndpoint, nkEndpoint(s.EngineID, p), map[string]any{
+					"host_ip": p.HostIP, "host_port": p.HostPort, "proto": p.Proto, "container_port": p.ContainerPort,
+				})
+				if err != nil {
+					return collect.Summary{}, err
+				}
 			}
 			if err := edge(ctID, epID, graph.EdgeExposes, graph.ProvObserved, 1.0, "docker.port", ""); err != nil {
 				return collect.Summary{}, err
@@ -251,6 +259,41 @@ func (c *Collector) upsertGraph(ts string, s *Snapshot, inferred []InferredEdge)
 	}
 
 	return collect.Summary{Entities: nEnt, Edges: nEdg}, nil
+}
+
+// keepRandomPorts gives a stopped container the host ports that the engine
+// had picked for it when it last ran, so that a stop is not a change.
+func (c *Collector) keepRandomPorts(s *Snapshot) {
+	for i := range s.Containers {
+		ct := &s.Containers[i]
+		unknown := func(p PortInfo) bool { return p.Random && p.HostPort == 0 }
+		if !slices.ContainsFunc(ct.Ports, unknown) {
+			continue
+		}
+		prior, err := c.g.NodeByKey(graph.KindContainer, nkContainer(s.EngineID, *ct))
+		if err != nil || prior == nil {
+			continue
+		}
+		var last struct {
+			Created string     `json:"created"`
+			Ports   []PortInfo `json:"ports"`
+		}
+		if json.Unmarshal(prior.Attrs, &last) != nil || last.Created != ct.Created {
+			continue
+		}
+		withoutRandom := func(ports []PortInfo) []PortInfo {
+			ports = slices.Clone(ports)
+			for j := range ports {
+				if ports[j].Random {
+					ports[j].HostPort = 0
+				}
+			}
+			return ports
+		}
+		if slices.Equal(withoutRandom(last.Ports), ct.Ports) {
+			ct.Ports = last.Ports
+		}
+	}
 }
 
 func containerAttrs(ct ContainerInfo) map[string]any {

@@ -40,6 +40,9 @@ func buildFixture(t *testing.T) (*store.Store, string) {
 		"ports": []map[string]any{
 			{"proto": "tcp", "container_port": 8080, "host_port": 8080, "host_ip": "0.0.0.0"},
 			{"proto": "tcp", "container_port": 8080, "host_port": 8080, "host_ip": "::"},
+			// The engine picks the host port at each start.
+			{"proto": "tcp", "container_port": 9090, "host_port": 32768, "random": true},
+			{"proto": "tcp", "container_port": 9091, "random": true},
 		},
 		"has_healthcheck": true, "healthcheck_test": "CMD-SHELL curl -f http://localhost:8080/health",
 	})
@@ -102,6 +105,8 @@ func TestGenerate(t *testing.T) {
 		"app_data:/data:rw",
 		"/srv/app/config:/config:ro",
 		"8080:8080/tcp",
+		"- 9090/tcp",
+		"- 9091/tcp",
 		"restart: unless-stopped",
 		"depends_on",
 		"app_pgdata",

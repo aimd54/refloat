@@ -596,6 +596,7 @@ type l4ContainerAttrs struct {
 		Proto         string `json:"proto"`
 		ContainerPort int    `json:"container_port"`
 		HostPort      int    `json:"host_port"`
+		Random        bool   `json:"random"`
 	} `json:"ports"`
 }
 
@@ -666,7 +667,7 @@ func buildL4Plan(base string, members []store.Entity, deps map[string][]string, 
 				portSet[p.ContainerPort] = true
 				ct.Ports = append(ct.Ports, p.ContainerPort)
 			}
-			if p.HostPort > 0 {
+			if p.HostPort > 0 || p.Random {
 				ct.Published = append(ct.Published, p.ContainerPort)
 			}
 		}

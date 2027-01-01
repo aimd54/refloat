@@ -12,6 +12,7 @@ package runbook
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -344,10 +345,10 @@ func (gen *Generator) loadInfrastructure(doc *Doc) error {
 			return err
 		}
 		var containerIDs []string
-		exposedBy := map[string]string{} // endpoint id → container id
+		exposedBy := map[string][]string{} // endpoint id → container ids
 		for _, e := range edges {
 			if e.Kind == graph.EdgeExposes {
-				exposedBy[e.Dst] = e.Src
+				exposedBy[e.Dst] = append(exposedBy[e.Dst], e.Src)
 				containerIDs = append(containerIDs, e.Src)
 			}
 		}
@@ -355,10 +356,15 @@ func (gen *Generator) loadInfrastructure(doc *Doc) error {
 		if err != nil {
 			return err
 		}
-		for epID, ctID := range exposedBy {
-			if svcs := svcOf[ctID]; len(svcs) > 0 {
-				entToServices[epID] = svcs[0].Name
+		for epID, ctIDs := range exposedBy {
+			var names []string
+			for _, ctID := range ctIDs {
+				if svcs := svcOf[ctID]; len(svcs) > 0 {
+					names = append(names, svcs[0].Name)
+				}
 			}
+			slices.Sort(names)
+			entToServices[epID] = strings.Join(slices.Compact(names), ", ")
 		}
 	}
 	for _, ep := range endpoints {

@@ -272,9 +272,9 @@ func stoppedDuringCheck(ctx context.Context, docker *DockerRunner, ct l4Containe
 }
 
 // completed reports whether ct is a one-shot container that did its work:
-// it was not running when observed, and it exited with code 0.
+// nothing says that it is a server, and it exited with code 0.
 func (ct l4Container) completed(ctx context.Context, docker *DockerRunner, ctID, state string) bool {
-	return !ct.WasRunning && state == "exited" && docker.ExitCode(ctx, ctID) == 0
+	return ct.MayFinish && state == "exited" && docker.ExitCode(ctx, ctID) == 0
 }
 
 // describeStop says how a container stopped, with its last log lines.

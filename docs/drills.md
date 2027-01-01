@@ -170,8 +170,10 @@ app is still starting, and it fails with `start_failure` after 3 minutes.
 An open port that is not HTTP waits up to 20 seconds for the container's
 closed ports. After the checks, the whole stack must stay up for 5 more
 seconds. A container that exits before then fails the drill, and the
-result quotes its exit code and last log lines. A one-shot container, one
-that was not running when Refloat observed it, may exit with code 0.
+result quotes its exit code and last log lines. A one-shot container may
+exit with code 0: one that was not running when Refloat observed it, that
+publishes no port, and whose restart policy is neither `always` nor
+`unless-stopped`.
 
 The stack does not have to run when Refloat observes it: a stopped or
 created container gives the same ports, mounts and networks as a running

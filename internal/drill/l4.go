@@ -371,7 +371,7 @@ type l4Container struct {
 	Ports       []int // exposed TCP ports, ascending
 	Published   []int // the ports among them bound on the host
 	DependsOn   []string
-	WasRunning  bool
+	MayFinish   bool     // may be a one-shot container (see mayFinish)
 	Placeholder []string // env names (plus "(entrypoint)", "(cmd)", "(healthcheck)") whose redacted values got drill placeholders
 }
 
@@ -577,6 +577,7 @@ type l4ContainerAttrs struct {
 	Image           string   `json:"image"`
 	RepoDigest      string   `json:"repo_digest"`
 	State           string   `json:"state"`
+	RestartPolicy   string   `json:"restart_policy"`
 	Env             []string `json:"env"`
 	ImageEnv        []string `json:"image_env"`
 	ComposeService  string   `json:"compose_service"`
@@ -636,7 +637,6 @@ func buildL4Plan(base string, members []store.Entity, deps map[string][]string, 
 			Image:      attrs.Image,
 			RepoDigest: attrs.RepoDigest,
 			User:       attrs.User,
-			WasRunning: attrs.State == "running",
 		}
 		ct.Env, ct.Placeholder = resolveEnv(withoutImageEnv(attrs.Env, attrs.ImageEnv))
 		var redacted bool
@@ -672,6 +672,7 @@ func buildL4Plan(base string, members []store.Entity, deps map[string][]string, 
 			}
 		}
 		sort.Ints(ct.Ports)
+		ct.MayFinish = mayFinish(attrs.State, attrs.RestartPolicy, ct.Published)
 		for _, mnt := range attrs.Mounts {
 			if (mnt.Type != "volume" && mnt.Type != "bind") || mnt.Destination == "" {
 				continue
@@ -739,6 +740,13 @@ func buildL4Plan(base string, members []store.Entity, deps map[string][]string, 
 
 	plan.Containers = bootOrder(containers, orderHint)
 	return plan, nil
+}
+
+// mayFinish reports whether a container may be a one-shot one, which exits
+// when its work is done. A container that is always restarted or publishes a
+// port is a server, also when its stack was stopped as Refloat observed it.
+func mayFinish(state, restartPolicy string, published []int) bool {
+	return state != "running" && restartPolicy != "always" && restartPolicy != "unless-stopped" && len(published) == 0
 }
 
 // workerOf names the container that ct is a background worker of, or

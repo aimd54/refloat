@@ -252,6 +252,10 @@ func (r *Runner) DirMeta(ctx context.Context, repo Repo, snapshotID, path string
 	return nil, fmt.Errorf("restic ls: %s is not a directory in snapshot %s", path, snapshotID)
 }
 
+// missingPath matches what "restic dump" says of a path, or of its parent,
+// that the snapshot does not hold.
+var missingPath = regexp.MustCompile(`(?m)^Fatal: cannot dump file: path ".*" not found in snapshot$`)
+
 // DumpStream streams a file out of a snapshot. The returned closer must
 // be called; wait reports the restic exit status once the stream is
 // consumed.
@@ -268,7 +272,11 @@ func (r *Runner) DumpStream(ctx context.Context, repo Repo, snapshotID, path str
 	}
 	wait := func() error {
 		if err := cmd.Wait(); err != nil {
-			return backup.Failure(repo, "restic dump", err, stderr.String())
+			failure := backup.Failure(repo, "restic dump", err, stderr.String())
+			if missingPath.MatchString(stderr.String()) {
+				return fmt.Errorf("%w: %w", backup.ErrNotInSnapshot, failure)
+			}
+			return failure
 		}
 		return nil
 	}

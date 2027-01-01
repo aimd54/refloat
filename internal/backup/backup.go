@@ -152,13 +152,17 @@ type Tool interface {
 	// DumpStream streams a path out of a snapshot: a file's bytes, or a
 	// directory as a tar whose entries are named by their path without
 	// the leading slash. wait reports the outcome once the stream is
-	// consumed; the stream must be closed.
+	// consumed; the stream must be closed. For a path that the snapshot
+	// lacks, one of the two errors is an ErrNotInSnapshot.
 	DumpStream(ctx context.Context, repo Repo, snapshotID, path string) (io.ReadCloser, func() error, error)
 	// Restore writes the given paths (absolute, as listed by Ls) under
 	// target, each at target+path, and checks what it wrote against the
 	// repository where the tool can.
 	Restore(ctx context.Context, repo Repo, snapshotID string, includes []string, target string) (*RestoreSummary, error)
 }
+
+// ErrNotInSnapshot is the error of a path that the snapshot does not hold.
+var ErrNotInSnapshot = errors.New("not in the snapshot")
 
 // DirMeta is a directory's owner and permission bits.
 type DirMeta struct {

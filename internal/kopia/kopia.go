@@ -454,6 +454,10 @@ func (r *Runner) stat(ctx context.Context, repo backup.Repo, snapshotID, obj str
 	parent, name := path.Split(path.Clean(obj))
 	out, err := r.run(ctx, repo, "show", strings.TrimSuffix(parent, "/"))
 	if err != nil {
+		// The parent is missing; lost data reads "BLOB not found".
+		if te := (*backup.ToolError)(nil); errors.As(err, &te) && strings.HasSuffix(te.Output, ": entry not found") {
+			return entry{}, fmt.Errorf("%w: %w", backup.ErrNotInSnapshot, err)
+		}
 		return entry{}, err
 	}
 	var dir struct {
@@ -467,7 +471,7 @@ func (r *Runner) stat(ctx context.Context, repo backup.Repo, snapshotID, obj str
 			return e, nil
 		}
 	}
-	return entry{}, fmt.Errorf("kopia: %s is not in the snapshot", obj)
+	return entry{}, fmt.Errorf("kopia: %s: %w", obj, backup.ErrNotInSnapshot)
 }
 
 // `kopia ls -l -r`: mode, size, date, time, zone, object, name (a

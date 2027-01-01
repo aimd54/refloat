@@ -9,6 +9,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -96,6 +97,30 @@ func Run(t *testing.T, tool backup.Tool, fx Fixture) {
 	head, err := tool.DumpHead(ctx, fx.Repo, newest.ID, fx.Dir+"/db.sql", 5)
 	if err != nil || string(head) != "-- Po" {
 		t.Errorf("DumpHead file = %q, %v", head, err)
+	}
+
+	// A path the snapshot lacks is told apart from other failures.
+	for _, lacking := range []string{"/missing", "/missing/file"} {
+		missing, end, err := tool.DumpStream(ctx, fx.Repo, newest.ID, fx.Dir+lacking)
+		if err == nil {
+			content, _ := io.ReadAll(missing)
+			missing.Close()
+			if err = end(); len(content) > 0 {
+				t.Errorf("DumpStream of %s = %q; want nothing", lacking, content)
+			}
+		}
+		if !errors.Is(err, backup.ErrNotInSnapshot) {
+			t.Errorf("DumpStream of %s: %v; want ErrNotInSnapshot", lacking, err)
+		}
+	}
+	if missing, end, err := tool.DumpStream(ctx, fx.Repo, "0123456789abcdef", fx.Dir+"/a.txt"); err == nil {
+		_, _ = io.Copy(io.Discard, missing)
+		missing.Close()
+		if err = end(); err == nil || errors.Is(err, backup.ErrNotInSnapshot) {
+			t.Errorf("DumpStream of an unknown snapshot: %v; want another error", err)
+		}
+	} else if errors.Is(err, backup.ErrNotInSnapshot) {
+		t.Errorf("DumpStream of an unknown snapshot: %v; want another error", err)
 	}
 
 	// A directory dumps as a tar named without the leading slash.

@@ -340,7 +340,7 @@ func (r *Runner) isDir(ctx context.Context, repo backup.Repo, name, path string)
 		return false, err
 	}
 	if !found {
-		return false, fmt.Errorf("borg: %s is not in archive %s", path, name)
+		return false, fmt.Errorf("borg: %s, archive %s: %w", path, name, backup.ErrNotInSnapshot)
 	}
 	return dir, nil
 }

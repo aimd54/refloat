@@ -1,6 +1,6 @@
 <!-- markdownlint-disable MD033 MD041 -->
-<img align="right" src="docs/assets/mark-light.svg#gh-light-mode-only" alt="" width="72" height="72">
-<img align="right" src="docs/assets/mark-dark.svg#gh-dark-mode-only" alt="" width="72" height="72">
+<img align="right" src="docs/assets/mark-light.svg#gh-light-mode-only" alt="" width="48" height="48">
+<img align="right" src="docs/assets/mark-dark.svg#gh-dark-mode-only" alt="" width="48" height="48">
 <!-- markdownlint-enable MD033 MD041 -->
 
 # Refloat

@@ -27,8 +27,6 @@ prints what a real restore would still be missing. The same engine also runs
 as a service with a web interface, which repeats restore drills on a schedule
 and keeps their evidence.
 
-This is a real run on Immich with nearly 2,000 photos, backed up with restic:
-
 ![A terminal records refloat rehearse on the Compose project photos.
 restic lists one snapshot of 3.3 GiB. The rehearsal restores the library,
 loads the database dump and boots Immich in the sandbox. The report then says
@@ -42,12 +40,9 @@ PASSED, with the time each step took, and the recovery closure report lists no
 blocker and two gaps: the database password of PostgreSQL and of Immich, which
 no backup contains.](docs/assets/rehearsal-recording-dark.gif#gh-dark-mode-only)
 
-Waits are cut where a highlighted line says so, and the times are the ones Refloat
-measured. The photos in that library are
-[CC0](https://creativecommons.org/publicdomain/zero/1.0/) pictures from
-[iNaturalist Open Data](https://github.com/inaturalist/inaturalist-open-data).
-[The script](examples/rehearsal-recording/README.md) makes the recording again
-from any folder of photos.
+*Immich with nearly 2,000 photos, restored from restic. Waits are cut where a
+highlighted line says so; the times are the ones Refloat measured.
+[How it is recorded](examples/rehearsal-recording/README.md).*
 
 ## Try it
 

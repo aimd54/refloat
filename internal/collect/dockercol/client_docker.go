@@ -247,6 +247,8 @@ func toContainerInfo(insp container.InspectResponse) ContainerInfo {
 			Destination: m.Destination, RW: m.RW,
 		})
 	}
+	// The engine lists them in any order.
+	slices.SortFunc(ci.Mounts, func(a, b MountInfo) int { return strings.Compare(a.Destination, b.Destination) })
 
 	if insp.NetworkSettings != nil {
 		netNames := make([]string, 0, len(insp.NetworkSettings.Networks))

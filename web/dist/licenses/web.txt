@@ -199,9 +199,9 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ========================================================================
-@tanstack/query-core 5.108.10 (MIT)
+@tanstack/query-core 5.109.0 (MIT)
   https://github.com/TanStack/query
-@tanstack/vue-query 5.108.10 (MIT)
+@tanstack/vue-query 5.109.0 (MIT)
   https://github.com/TanStack/query
 ========================================================================
 

@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/netip"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -123,6 +125,23 @@ func (r *DockerRunner) ImageDefaults(ctx context.Context, ref string) (entrypoin
 		return nil, nil, nil
 	}
 	return res.Config.Entrypoint, res.Config.Cmd, nil
+}
+
+// ImagePorts returns the TCP ports an image exposes, ascending.
+func (r *DockerRunner) ImagePorts(ctx context.Context, ref string) ([]int, error) {
+	res, err := r.cli.ImageInspect(ctx, ref)
+	if err != nil || res.Config == nil {
+		return nil, err
+	}
+	var ports []int
+	for exposed := range res.Config.ExposedPorts {
+		number, proto, _ := strings.Cut(exposed, "/")
+		if port, err := strconv.Atoi(number); err == nil && (proto == "" || proto == "tcp") {
+			ports = append(ports, port)
+		}
+	}
+	slices.Sort(ports)
+	return ports, nil
 }
 
 // CreateNetwork creates an internal (egress-denied) sandbox network.

@@ -106,11 +106,53 @@ func weakestEvidence(checks []containerEvidence) (level, note string) {
 // and whether the spec matched it.
 func specTarget(plan *l4Plan, spec *probe.Spec) (l4Container, bool) {
 	for _, ct := range plan.Containers {
-		if spec.MatchesContainer(ct.Image, ct.Name) {
+		if ct.matches(spec) {
 			return ct, true
 		}
 	}
 	return plan.Containers[len(plan.Containers)-1], false
+}
+
+// matches reports whether the spec describes ct: a worker shares the app's
+// image but does not answer the app's checks.
+func (ct l4Container) matches(spec *probe.Spec) bool {
+	return !ct.Worker && spec.MatchesContainer(ct.Image, ct.Name)
+}
+
+// findHTTPPorts makes sure that a port is known for each container the spec
+// probes over HTTP. Where none was observed, as on the host network, it uses
+// the ports that the image exposes. It fails when the drill cannot pass
+// without an answer from a container that has none.
+func findHTTPPorts(ctx context.Context, docker *DockerRunner, plan *l4Plan, spec *probe.Spec, rc *runContext) error {
+	if spec == nil {
+		return nil
+	}
+	ready := spec.Restore.Ready != nil && spec.Restore.Ready.HTTP != nil
+	checks := slices.ContainsFunc(spec.Checks, func(c probe.Check) bool { return c.HTTP != nil })
+	target, _ := specTarget(plan, spec)
+	for i := range plan.Containers {
+		ct := &plan.Containers[i]
+		waits, checked := ready && ct.matches(spec), checks && ct.Name == target.Name
+		if len(ct.Ports) > 0 || (!waits && !checked) {
+			continue
+		}
+		ports, err := docker.ImagePorts(ctx, ct.imageRef())
+		if err != nil {
+			return failf(FailStart, "inspect image of %s: %v", ct.Name, err)
+		}
+		if len(ports) > 0 {
+			ct.Ports = ports
+			rc.evidence.Step("plan", fmt.Sprintf("%s: no port observed; probed on the port its image exposes", ct.Name), portList(ports), nil)
+			continue
+		}
+		if waits || spec.Success != "any" {
+			return failf(FailProbe, "probe spec %s has an HTTP check, but no TCP port is known for %s: "+
+				"neither its container nor its image declares one. Unless it uses the network of the host or of another container, "+
+				"add the port to expose: in the compose file and recreate it",
+				spec.Metadata.Name, ct.Name)
+		}
+	}
+	return nil
 }
 
 // specChecksStack reports whether the spec has anything to run against

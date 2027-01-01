@@ -151,6 +151,10 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 		}
 	}
 
+	if err := findHTTPPorts(ctx, docker, plan, spec, rc); err != nil {
+		return err
+	}
+
 	if err := clearSandbox(ctx, docker, base, rc); err != nil {
 		return err
 	}
@@ -371,6 +375,7 @@ type l4Container struct {
 	Ports       []int // exposed TCP ports, ascending
 	Published   []int // the ports among them bound on the host
 	DependsOn   []string
+	Worker      bool     // runs another command from the image of the container that publishes the port
 	MayFinish   bool     // may be a one-shot container (see mayFinish)
 	Placeholder []string // env names (plus "(entrypoint)", "(cmd)", "(healthcheck)") whose redacted values got drill placeholders
 }
@@ -692,7 +697,7 @@ func buildL4Plan(base string, members []store.Entity, deps map[string][]string, 
 			plan.Notes = append(plan.Notes, fmt.Sprintf(
 				"%s: runs another command from the image of %s, which publishes the port; checked as a process, not on a port",
 				containers[i].Name, server))
-			containers[i].Ports = nil
+			containers[i].Ports, containers[i].Worker = nil, true
 		}
 	}
 	for i := range containers {
@@ -1446,7 +1451,7 @@ func (e *Engine) ensureL4Images(ctx context.Context, docker *DockerRunner, plan 
 func (e *Engine) waitL4Ready(ctx context.Context, docker *DockerRunner, utilID string, ct l4Container, ctID string, spec *probe.Spec) error {
 	timeout := cmp.Or(e.readyTimeout, l4ReadyTimeout)
 	var ready *probe.ReadyCheck
-	if spec != nil && spec.Restore.Ready != nil && spec.MatchesContainer(ct.Image, ct.Name) {
+	if spec != nil && spec.Restore.Ready != nil && ct.matches(spec) {
 		ready = spec.Restore.Ready
 		if ready.HTTP != nil && ready.HTTP.Timeout != "" {
 			if d, err := time.ParseDuration(ready.HTTP.Timeout); err == nil && d > 0 {
@@ -1493,8 +1498,7 @@ func (e *Engine) waitL4Ready(ctx context.Context, docker *DockerRunner, utilID s
 		signalled := false
 		switch {
 		case ready != nil && ready.HTTP != nil:
-			port := firstPort(ct.Ports, 80)
-			status, _, err := httpProbe(ctx, docker, utilID, ct.Name, port, ready.HTTP.Path)
+			status, _, err := httpProbe(ctx, docker, utilID, ct.Name, ct.Ports[0], ready.HTTP.Path)
 			signalled = err == nil && status == ready.HTTP.ExpectStatus
 		case ready != nil && ready.TCP != nil:
 			signalled = tcpProbe(ctx, docker, utilID, ct.Name, ready.TCP.Port)
@@ -1697,13 +1701,6 @@ func isLastingPostgres(comm, pidFile string) bool {
 	return comm == "postgres" || postmasterLine(pidFile, 6) != ""
 }
 
-func firstPort(ports []int, fallback int) int {
-	if len(ports) > 0 {
-		return ports[0]
-	}
-	return fallback
-}
-
 // applyDump streams the newest mapped database dump into the stack's
 // own database container: the L3 machinery pointed at the resurrected
 // stack instead of a scratch sandbox.
@@ -1855,7 +1852,13 @@ func (e *Engine) runL4Checks(ctx context.Context, docker *DockerRunner, utilID s
 			hasSQL = true // handled in one batch below
 			continue
 		case check.HTTP != nil:
-			port := firstPort(target.Ports, 80)
+			if len(target.Ports) == 0 {
+				rc.evidence.Step("check:"+check.Name, "GET "+check.HTTP.Path+" on "+target.Name, "no TCP port is known", fmt.Errorf("check failed"))
+				failures++
+				results = append(results, checkResult{Name: check.Name})
+				continue
+			}
+			port := target.Ports[0]
 			status, out, err := httpProbe(ctx, docker, utilID, target.Name, port, check.HTTP.Path)
 			ok := err == nil && status == check.HTTP.ExpectStatus
 			detail := fmt.Sprintf("GET http://%s:%d%s expect %d", target.Name, port, check.HTTP.Path, check.HTTP.ExpectStatus)

@@ -55,6 +55,12 @@ Field notes:
 - **match.images**: glob against the observed image reference with
   tag/digest stripped; `compose_service_hints` catches renamed or
   mirrored images.
+- **http checks** go to the lowest TCP port that the container exposes or
+  publishes, else to the one its image exposes. When there is none, the
+  drill fails before it restores anything: declare the port under
+  `expose:` in the compose file and recreate the container. On the host
+  network, or in the network of another container, only the ports of the
+  image count.
 - **requires**: names matched against sibling containers to draw
   dependency edges when compose `depends_on` is absent.
 - **checks[].sql**: executed during **L3** against the restored

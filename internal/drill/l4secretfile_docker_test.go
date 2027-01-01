@@ -53,12 +53,16 @@ func pgSecretStack(file string, secret func(lab string) dockercol.MountInfo) fun
 			"ports": []map[string]any{{"proto": "tcp", "container_port": 5432}},
 		}}
 		env, mounts = observed(map[string]string{"DB_PASSWORD_FILE": file}, secret(lab))
+		app := dockercol.ContainerInfo{Entrypoint: []string{"/bin/sh", "-c"}, Cmd: []string{
+			`export PGPASSWORD="$(cat "$DB_PASSWORD_FILE")" && printf 'password=%s\n' "$PGPASSWORD" &&
+psql -h db -U demo -d demoapp -Atc "SELECT 'rows=' || count(*) FROM items" && exec sleep 2147483647`}}
+		snap := &dockercol.Snapshot{Containers: []dockercol.ContainerInfo{app}}
+		dockercol.Redact(snap)
+		app = snap.Containers[0]
 		return []l4Node{db, {key: "e1/container/demo/app/1", attrs: map[string]any{
 			"name": "demo-app-1", "image": "postgres:16-alpine", "repo_digest": DefaultPostgresImage,
 			"state": "running", "compose_project": "demo", "compose_service": "app", "env": env, "mounts": mounts,
-			"user": "1000:1000", "entrypoint": []string{"/bin/sh", "-c"},
-			"cmd": []string{`pw=$(cat "$DB_PASSWORD_FILE") && echo "password=$pw" && export PGPASSWORD="$pw" &&
-psql -h db -U demo -d demoapp -Atc "SELECT 'rows=' || count(*) FROM items" && exec sleep 2147483647`},
+			"user": "1000:1000", "entrypoint": app.Entrypoint, "cmd": app.Cmd,
 		}, dependsOn: []string{"e1/container/demo/db/1"}}}
 	}
 }

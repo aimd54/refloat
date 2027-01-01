@@ -5,6 +5,7 @@ package dockercol
 
 import (
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/aimd54/refloat/internal/secret"
@@ -26,9 +27,13 @@ func Redact(s *Snapshot) {
 			c.Env[j].Value = secret.RedactEnvValue(env.Name, env.Value)
 		}
 		c.Labels = redactMap(c.Labels)
-		c.HealthcheckTest = secret.SanitizeText(c.HealthcheckTest)
-		c.Entrypoint = redactCommand(c.Entrypoint)
-		c.Cmd = redactCommand(c.Cmd)
+		if strings.HasPrefix(c.HealthcheckTest, "CMD-SHELL ") {
+			c.HealthcheckTest = secret.SanitizeScript(c.HealthcheckTest)
+		} else {
+			c.HealthcheckTest = secret.SanitizeText(c.HealthcheckTest)
+		}
+		script := shellScript(slices.Concat(c.Entrypoint, c.Cmd))
+		c.Entrypoint, c.Cmd = redactCommand(c.Entrypoint, script), redactCommand(c.Cmd, script-len(c.Entrypoint))
 	}
 	for i := range s.Volumes {
 		s.Volumes[i].Labels = redactMap(s.Volumes[i].Labels)
@@ -46,6 +51,26 @@ func mountPaths(mounts []MountInfo) []string {
 	return paths
 }
 
+// shells run the argument after their -c flag as a script.
+var shells = map[string]bool{"sh": true, "bash": true, "ash": true, "dash": true, "ksh": true, "zsh": true}
+
+// shellScript returns the index of the argument that a shell runs as a
+// script, -1 when there is none.
+func shellScript(argv []string) int {
+	shell := false
+	for i, tok := range argv {
+		switch {
+		case shells[path.Base(tok)]:
+			shell = true
+		case shell && len(tok) > 1 && tok[0] == '-' && tok[1] != '-' && strings.HasSuffix(tok, "c") && i+1 < len(argv):
+			return i + 1
+		case !strings.HasPrefix(tok, "-"):
+			shell = false
+		}
+	}
+	return -1
+}
+
 // mysqlTools take their password attached to a short flag (-p<password>).
 var mysqlTools = map[string]bool{
 	"mysql": true, "mysqladmin": true, "mysqldump": true,
@@ -56,8 +81,9 @@ var mysqlTools = map[string]bool{
 // "--password=x" style tokens, the argument following a sensitive flag
 // ("--password", "x"; a following "-flag" is left alone), redis-cli's
 // "-a x" and the MySQL clients' "-px", inline assignments inside shell
-// strings, and credentials embedded in DSN-like values.
-func redactCommand(argv []string) []string {
+// strings, and credentials embedded in DSN-like values. script is the index
+// of the argument that a shell runs, out of range for none.
+func redactCommand(argv []string, script int) []string {
 	if len(argv) == 0 {
 		return argv
 	}
@@ -70,6 +96,8 @@ func redactCommand(argv []string) []string {
 			out[i] = secret.Redacted
 		case mysqlTools[tool] && len(tok) > 2 && strings.HasPrefix(tok, "-p"):
 			out[i] = "-p" + secret.Redacted
+		case i == script:
+			out[i] = secret.SanitizeScript(tok)
 		default:
 			out[i] = secret.SanitizeText(tok)
 		}

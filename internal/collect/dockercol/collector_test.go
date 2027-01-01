@@ -165,12 +165,18 @@ func TestRedactCommand(t *testing.T) {
 		// Short -a / -p mean nothing secret outside those clients.
 		{[]string{"ls", "-a", "/data"}, []string{"ls", "-a", "/data"}},
 		{[]string{"mysqladmin", "ping", "-P", "3306"}, []string{"mysqladmin", "ping", "-P", "3306"}},
+		// A shell script keeps a reference to a secret.
+		{[]string{"/bin/bash", "-e", "-c", "DB_PASSWORD=$(cat /run/secrets/x) app", "PASSWORD=$ecret"},
+			[]string{"/bin/bash", "-e", "-c", "DB_PASSWORD=$(cat /run/secrets/x) app", "PASSWORD=" + secret.Redacted}},
+		// Without a shell, a dollar sign is a part of the secret.
+		{[]string{"app", "-c", "PASSWORD=$ecret"}, []string{"app", "-c", "PASSWORD=" + secret.Redacted}},
+		{[]string{"sh", "app.sh", "-c", "PASSWORD=$ecret"}, []string{"sh", "app.sh", "-c", "PASSWORD=" + secret.Redacted}},
 		// Harmless commands survive verbatim.
 		{[]string{"nginx", "-g", "daemon off;"}, []string{"nginx", "-g", "daemon off;"}},
 		{nil, nil},
 	}
 	for _, c := range cases {
-		got := redactCommand(c.in)
+		got := redactCommand(c.in, shellScript(c.in))
 		if len(got) != len(c.want) {
 			t.Fatalf("redactCommand(%v) = %v; want %v", c.in, got, c.want)
 		}
@@ -187,6 +193,9 @@ func TestRedactSnapshotHealthchecks(t *testing.T) {
 		{Name: "db", HealthcheckTest: "CMD-SHELL PGPASSWORD=hunter2 pg_isready -h localhost"},
 		{Name: "cache", HealthcheckTest: "CMD redis-cli -a hunter2 ping"},
 		{Name: "maria", HealthcheckTest: "CMD-SHELL mysqladmin ping -uroot -phunter2"},
+		{Name: "file", HealthcheckTest: `CMD-SHELL DB_PASSWORD="$(cat /run/secrets/x)" check`},
+		{Name: "exec", HealthcheckTest: "CMD check --password=$ecret"},
+		{Name: "split", Entrypoint: []string{"sh", "-c"}, Cmd: []string{"printf 'password=%s' \"$PW\""}},
 		{Name: "web", HealthcheckTest: "CMD-SHELL curl -fs http://localhost/health"},
 	}}
 	Redact(snap)
@@ -194,11 +203,16 @@ func TestRedactSnapshotHealthchecks(t *testing.T) {
 		"db":    "CMD-SHELL PGPASSWORD=" + secret.Redacted + " pg_isready -h localhost",
 		"cache": "CMD redis-cli -a " + secret.Redacted + " ping",
 		"maria": "CMD-SHELL mysqladmin ping -uroot -p" + secret.Redacted,
+		"file":  `CMD-SHELL DB_PASSWORD="$(cat /run/secrets/x)" check`,
+		"exec":  "CMD check --password=" + secret.Redacted,
 		"web":   "CMD-SHELL curl -fs http://localhost/health",
 	}
 	for _, c := range snap.Containers {
 		if c.HealthcheckTest != want[c.Name] {
 			t.Errorf("%s healthcheck = %q; want %q", c.Name, c.HealthcheckTest, want[c.Name])
+		}
+		if got := strings.Join(c.Cmd, ""); c.Name == "split" && got != "printf 'password=%s' \"$PW\"" {
+			t.Errorf("a script split over entrypoint and command is recorded as %q", got)
 		}
 	}
 }

@@ -6,7 +6,7 @@ no Docker engine, no backup repository and no account.
 
 ```bash
 docker run --rm -p 127.0.0.1:8080:8080 -e REFLOAT_DEMO=1 \
-  ghcr.io/aimd54/refloat:0.1.1
+  ghcr.io/aimd54/refloat:0.1.2
 # or, from a checkout:
 go run ./cmd/refloat -demo
 ```

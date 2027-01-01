@@ -15,7 +15,7 @@ const Repository = "https://github.com/aimd54/refloat"
 // Overridden at build time via
 // -ldflags "-X github.com/aimd54/refloat/internal/version.Version=… -X …Commit=…".
 var (
-	Version = "0.1.1-dev"
+	Version = "0.1.2-dev"
 	Commit  = "unknown"
 )
 

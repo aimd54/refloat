@@ -62,7 +62,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG COMMIT=unknown
-ARG VERSION=0.1.1-dev
+ARG VERSION=0.1.2-dev
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath \
       -ldflags "-s -w -X github.com/aimd54/refloat/internal/version.Commit=${COMMIT} -X github.com/aimd54/refloat/internal/version.Version=${VERSION}" \

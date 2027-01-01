@@ -221,11 +221,12 @@ answers its probes. It does **not** prove:
   role may use. The plan notes list what you must have in your password
   manager.
 - **Unmapped data.** A mount without a confirmed backup mapping starts
-  from the image's defaults (the plan notes list it), and a mount whose
-  snapshot path is a single file is dropped (a `restore` step in the
-  transcript says so). A bind mount missing from the backup starts from
-  the image's directory, so an app running under a custom user may be
-  unable to write to it.
+  from the image's defaults (the plan notes list it). The exception is the
+  [data directory of a database](#where-a-database-keeps-its-data) that no
+  dump replaces: it fails the drill. A mount whose snapshot path is a
+  single file is dropped (a `restore` step in the transcript says so). A
+  bind mount missing from the backup starts from the image's directory, so
+  an app running under a custom user may be unable to write to it.
 - **The outside world.** The sandbox has no egress: SMTP, OAuth/OIDC
   providers, object storage, license servers and other external
   services are unreachable.
@@ -364,9 +365,15 @@ app that creates its tables at the first start would then hide the loss.
 So before the stack starts, L4 checks that a data directory your mappings
 cover came back with a database in it. When it did not, for example
 because the backup job could not read the directory, the drill loads the
-mapped dump instead. Without a dump it fails with `snapshot_missing`. A
-data directory that no mapping covers does not fail the drill by itself:
-the closure report raises it as a blocker.
+mapped dump instead. Without a dump it fails with `snapshot_missing`.
+
+The drill fails in the same way when no mapping covers the volume or bind
+mount of the data directory and no mapped dump goes to that server. The
+failure names the server, the directory and what to back up, and the
+closure report has it as a blocker. This applies to the official
+PostgreSQL, MariaDB and MySQL images and those with the same entrypoint. A
+database that is meant to be disposable can keep its data in a `tmpfs`:
+L4 then starts it empty.
 
 ### Consistency check for restored data directories
 

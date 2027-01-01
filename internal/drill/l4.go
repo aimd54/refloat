@@ -228,7 +228,7 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 	}
 	var relaxed []string
 
-	if err := findLostData(ctx, docker, utilID, base, netName, plan); err != nil {
+	if err := findLostData(ctx, docker, utilID, base, netName, plan, rc); err != nil {
 		return err
 	}
 	dumpServer, err := plan.dumpServer(dump)

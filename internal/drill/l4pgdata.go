@@ -4,6 +4,7 @@
 package drill
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path"
@@ -99,25 +100,27 @@ dir=$1
 while [ "$dir" != / ]; do [ -L "$dir" ] && exit 0; dir=$(dirname "$dir"); done
 exit 3`
 
-// lostDir is a mapped data directory that came back without a database.
+// lostDir is a data directory that no mapping covers, or that came back
+// without a database.
 type lostDir struct {
 	detail     string // for the transcript and the failure
-	backupPath string
+	fix        string
+	backupPath string // empty when no mapping covers the directory
 }
 
-// findLostData looks for a database in the mapped data directory of every
+// findLostData looks for a restored database in the data directory of every
 // server whose official entrypoint would otherwise create an empty one, and
 // records those without in plan.lostData. It fills in where MariaDB and MySQL
 // servers keep their data. sandbox is the prefix of the drill's object names.
-func findLostData(ctx context.Context, docker *DockerRunner, utilID, sandbox, network string, plan *l4Plan) error {
+func findLostData(ctx context.Context, docker *DockerRunner, utilID, sandbox, network string, plan *l4Plan, rc *runContext) error {
 	for i := range plan.Containers {
 		ct := &plan.Containers[i]
 		var dir, engine string
 		var found bool
 		var err error
 		switch {
-		case ct.PGData != "" && ct.pgDataDirFlag() == "":
-			dir, engine = ct.PGData, "PostgreSQL"
+		case ct.relaxesDBAuth():
+			dir, engine = ct.pgDataDir(), "PostgreSQL"
 		case ct.relaxesMySQLAuth():
 			engine = "MariaDB or MySQL"
 			if dir, found, err = findMySQLData(ctx, docker, sandbox, network, *ct, plan); err != nil {
@@ -130,10 +133,23 @@ func findLostData(ctx context.Context, docker *DockerRunner, utilID, sandbox, ne
 		}
 		vol, hiddenBy := plan.mappedVolume(*ct, dir)
 		if vol == nil {
+			source, mounted := ct.mountSource(dir)
+			if !mounted {
+				// A tmpfs is not among the observed mounts.
+				rc.evidence.Step("restore", fmt.Sprintf("%s: its data directory %s is on no observed volume, so no backup of it is expected", ct.Name, dir), "", nil)
+				continue
+			}
+			plan.setLost(ct.Name, lostDir{
+				detail: fmt.Sprintf("%s: no backup mapping covers its %s data directory %s, and no dump is loaded into it", ct.Name, engine, dir),
+				fix:    fmt.Sprintf("back up %s, or a dump of %s, and confirm the mapping", source, ct.Name),
+			})
 			continue
 		}
 		if !vol.dropped && hiddenBy == "" {
-			if ct.PGData != "" {
+			if ct.pgDataDirFlag() != "" && ct.isPostgres() {
+				continue // the entrypoint does not create this directory
+			}
+			if ct.isPostgres() {
 				if found, err = holdsPGCluster(ctx, docker, utilID, *ct, vol); err != nil {
 					return lookFailed(ctx, ct.Name, err)
 				}
@@ -146,12 +162,32 @@ func findLostData(ctx context.Context, docker *DockerRunner, utilID, sandbox, ne
 		if hiddenBy != "" {
 			detail += fmt.Sprintf("; the server keeps it in the volume mounted at %s, which no backup covers", hiddenBy)
 		}
-		if plan.lostData == nil {
-			plan.lostData = map[string]lostDir{}
-		}
-		plan.lostData[ct.Name] = lostDir{detail: detail, backupPath: vol.DumpPath}
+		plan.setLost(ct.Name, lostDir{
+			detail:     detail,
+			fix:        fmt.Sprintf("check that the backup job covers and can read that directory (backup path %s)", vol.DumpPath),
+			backupPath: vol.DumpPath,
+		})
 	}
 	return nil
+}
+
+func (p *l4Plan) setLost(server string, lost lostDir) {
+	if p.lostData == nil {
+		p.lostData = map[string]lostDir{}
+	}
+	p.lostData[server] = lost
+}
+
+// mountSource returns the host path or volume that holds the directory, and
+// whether it is on a mount at all.
+func (ct l4Container) mountSource(dir string) (source string, mounted bool) {
+	dest := ct.mountOf(dir)
+	for _, mnt := range ct.Mounts {
+		if mnt.Dest == dest {
+			return cmp.Or(mnt.Source, mnt.VolKey, mnt.Dest), true
+		}
+	}
+	return "", false
 }
 
 func lookFailed(ctx context.Context, name string, err error) error {
@@ -190,8 +226,8 @@ func holdsPGCluster(ctx context.Context, docker *DockerRunner, utilID string, ct
 }
 
 // checkLostData fails the drill for a server that would start with an empty
-// database although a mapping covers its data. The server that the dump goes
-// to can do without its data directory.
+// database. The server that the dump goes to can do without its data
+// directory.
 func checkLostData(plan *l4Plan, dumpServer *l4Container, rc *runContext) error {
 	for _, ct := range plan.Containers {
 		lost, ok := plan.lostData[ct.Name]
@@ -199,12 +235,13 @@ func checkLostData(plan *l4Plan, dumpServer *l4Container, rc *runContext) error 
 			continue
 		}
 		if dumpServer != nil && dumpServer.Name == ct.Name {
+			if lost.backupPath == "" {
+				continue
+			}
 			rc.evidence.Step("restore", lost.detail+"; the database comes from the dump", lost.backupPath, nil)
 			continue
 		}
-		err := failf(FailSnapshotMissing,
-			"%s, so it would start with an empty database; check that the backup job covers and can read that directory (backup path %s)",
-			lost.detail, lost.backupPath)
+		err := failf(FailSnapshotMissing, "%s, so it would start with an empty database; %s", lost.detail, lost.fix)
 		rc.evidence.Step("restore", lost.detail, lost.backupPath, err)
 		return err
 	}

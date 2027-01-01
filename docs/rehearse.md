@@ -129,6 +129,13 @@ refloat rehearse --project immich --drill-host tcp://newbox.internal:2376
 - The engine must be reachable directly: the connections that run
   commands in the sandbox do not go through `HTTPS_PROXY`.
 
+### A database without a backup
+
+The rehearsal fails with `snapshot_missing` when the data directory of a
+PostgreSQL, MariaDB or MySQL server is in no snapshot and no backed-up
+dump goes to that server. See
+[Where a database keeps its data](drills.md#where-a-database-keeps-its-data).
+
 ### The report
 
 The report below comes from the end-to-end test, which rehearses a

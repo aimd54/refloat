@@ -147,9 +147,9 @@ never `0.0.0.0` or a LAN address:
 
 ```bash
 docker network inspect refloat_default \
-  --format '{{(index .IPAM.Config 0).Gateway}}'   # for example 172.25.0.1
+  --format '{{(index .IPAM.Config 0).Gateway}}'   # for example 192.0.2.1
 ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
-  -L 172.25.0.1:12375:127.0.0.1:2375 admin@drill-box
+  -L 192.0.2.1:12375:127.0.0.1:2375 admin@drill-box
 ```
 
 Every container on the Refloat host can reach that address, so all of
@@ -160,11 +160,11 @@ container network reach the port.
 
 Then add the runner in **Settings**, under "Drill runners (remote
 engines)": the name `drill-box` and the Docker host
-`tcp://172.25.0.1:12375`. The same through the API is the settings key
+`tcp://192.0.2.1:12375`. The same through the API is the settings key
 `drill.runners`:
 
 ```json
-{ "profiles": [ { "name": "drill-box", "docker_host": "tcp://172.25.0.1:12375" } ] }
+{ "profiles": [ { "name": "drill-box", "docker_host": "tcp://192.0.2.1:12375" } ] }
 ```
 
 A Docker host is `tcp://host:port` or `unix:///path/to/docker.sock`,

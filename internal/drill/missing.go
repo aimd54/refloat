@@ -64,8 +64,8 @@ func (p *l4Plan) missingFile(ct l4Container, log string) string {
 	if files := p.missingSecretFiles(ct); len(files) > 0 {
 		text += " (not restored: " + strings.Join(files, ", ") + ")"
 	}
-	return text + fmt.Sprintf(". Refloat hides the value of a variable with such a name, so the drill cannot give the path. "+
-		"To drill this container, set %s instead: the drill then uses a placeholder", strings.TrimSuffix(hidden[0], "_FILE"))
+	return text + fmt.Sprintf(". Refloat has not recorded the path. If the next inventory run does not record it either, "+
+		"mount the file under /run/secrets, or set %s instead: the drill then uses a placeholder", strings.TrimSuffix(hidden[0], "_FILE"))
 }
 
 // reportsMissing tells whether a log line says that file does not exist.

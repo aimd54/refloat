@@ -204,6 +204,9 @@ func (r *DockerRunner) postgresLogTail(ctx context.Context, containerID string) 
 	keep := func() func(string) {
 		cleaner := &pgLogCleaner{}
 		return func(raw string) {
+			if len(raw) == maxLogLine {
+				raw = r.scrubbed(raw) // the cut may have split a secret
+			}
 			line, ok := cleaner.line(raw)
 			if !ok {
 				return
@@ -216,7 +219,7 @@ func (r *DockerRunner) postgresLogTail(ctx context.Context, containerID string) 
 	}
 	// A read cut short still leaves lines to show.
 	_ = r.scanLogs(ctx, containerID, keep(), keep())
-	return strings.Join(tail, "")
+	return r.scrubbed(strings.Join(tail, ""))
 }
 
 // checkLoginRoles fails the drill when a container of the stack logs in
@@ -328,7 +331,7 @@ func serverRoles(ctx context.Context, docker *DockerRunner, ctID, user string) (
 UNION ALL SELECT 'names-clients' WHERE current_setting('server_version_num')::int >= 120000`
 	out, code, err := execPGClient(ctx, docker, ctID, []string{"psql", "-X", "-U", user, "-d", "postgres", "-tAc", query}, nil, nil)
 	if err != nil || code != 0 {
-		return nil, false, fmt.Errorf("list roles: exit %d: %v (%s)", code, err, truncate(strings.TrimSpace(out), 200))
+		return nil, false, fmt.Errorf("list roles: exit %d: %v (%s)", code, err, docker.clip(strings.TrimSpace(out), 200))
 	}
 	for line := range strings.SplitSeq(out, "\n") {
 		if role, ok := strings.CutPrefix(line, "role:"); ok {

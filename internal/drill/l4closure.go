@@ -40,14 +40,21 @@ func closureInput(service string, plan *l4Plan, dump *dumpCandidate, authRelaxed
 		}
 		for _, dest := range slices.Sorted(maps.Keys(plan.mounts[ct.Name])) {
 			vol := plan.volume(plan.mounts[ct.Name][dest])
-			if vol == nil {
-				continue
+			if vol == nil || vol.secretFile && vol.dropped {
+				continue // reported with the secret files
 			}
 			if vol.dropped {
 				in.FileMounts = append(in.FileMounts, closure.Mount{Container: ct.Name, Dest: dest, Source: vol.DumpPath})
 			} else if labels[vol.Name] == "" {
 				labels[vol.Name] = fmt.Sprintf("%s data at %s", ct.Name, dest)
 			}
+		}
+	}
+	for _, f := range plan.secretFiles {
+		if f.missing {
+			in.Secrets = append(in.Secrets, closure.Secret{
+				Container: f.Container, Var: strings.Join(f.Vars, ", "), File: f.Path, Source: f.Source,
+			})
 		}
 	}
 	for _, vol := range plan.Volumes {
@@ -83,6 +90,16 @@ func recordClosure(rc *runContext, plan *l4Plan, dump *dumpCandidate) {
 	blockers, gaps := report.Count(closure.SeverityBlocker), report.Count(closure.SeverityGap)
 	rc.metrics["closure_blockers"] = blockers
 	rc.metrics["closure_gaps"] = gaps
+	var missing []string
+	for _, f := range plan.secretFiles {
+		if f.missing {
+			missing = append(missing, f.Container+" "+f.Path)
+		}
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		rc.metrics["secret_files_missing"] = missing
+	}
 	rc.evidence.Step("closure", "recovery closure report (closure.txt in this bundle)",
 		fmt.Sprintf("%d blocker(s), %d gap(s), %d note(s)", blockers, gaps, report.Count(closure.SeverityInfo)), nil)
 }

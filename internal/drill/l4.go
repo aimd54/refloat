@@ -114,7 +114,9 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 		}
 		dump = nil
 	}
-	if len(plan.Volumes) == 0 && dump == nil {
+	// A secret file alone brings no data back.
+	hasVolume := slices.ContainsFunc(plan.Volumes, func(v *l4Volume) bool { return !v.secretFile })
+	if !hasVolume && dump == nil {
 		return failf(FailSnapshotMissing,
 			"no confirmed mapping covers any mount of service %s and no database dump was found, nothing to resurrect data from",
 			rc.service.Name)
@@ -131,6 +133,7 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 		return failf(FailStart, "drill docker runner: %v", err)
 	}
 	defer docker.Close()
+	docker.scrub = rc.evidence.scrubCut
 
 	utilityImage := DefaultUtilityImage
 	var l4cfg struct {
@@ -204,6 +207,9 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 	if err := e.restoreVolumes(ctx, docker, utilID, plan, rc); err != nil {
 		return err
 	}
+	if err := plan.placeSecretFiles(ctx, docker, base, netName, rc); err != nil {
+		return err
+	}
 
 	// Boot the stack in dependency order; log tails are captured for
 	// every started container whether the drill passes or fails.
@@ -252,6 +258,9 @@ func (e *Engine) runL4(ctx context.Context, rc *runContext) error {
 			return failf(FailStart, "create container %s: %v", ct.Name, err)
 		}
 		created = append(created, ctID)
+		if err := plan.copySecretFiles(ctx, docker, ctID, ct.Name); err != nil {
+			return failf(FailStart, "copy the secret files into %s: %v", ct.Name, err)
+		}
 		// Restored roles keep their production password hashes, which no
 		// placeholder matches: the server starts on a drill pg_hba.conf
 		// that trusts the sandbox, copied in before it first runs.
@@ -402,6 +411,8 @@ type l4Volume struct {
 	snapshotID   string
 	snapshotTime time.Time // when that snapshot was taken (closure report)
 	dropped      bool      // single-file source; cannot become a volume
+	secretFile   bool      // the source is one secret file, copied instead of mounted
+	content      []byte    // that file's content, nil when the snapshot lacks it
 }
 
 func (v *l4Volume) UtilPath() string { return fmt.Sprintf("/restore/v%d", v.Index) }
@@ -413,6 +424,8 @@ type l4Plan struct {
 	Notes      []string
 	unmapped   []closure.Mount    // mounts no confirmed mapping covers (closure report)
 	lostData   map[string]lostDir // by the name of the server
+
+	secretFiles []*l4SecretFile
 }
 
 func (p *l4Plan) describe() string {
@@ -727,11 +740,16 @@ func buildL4Plan(base string, members []store.Entity, deps map[string][]string, 
 
 	// One drill volume per distinct data source, shared across the
 	// containers that shared it in production.
+	plan.secretFiles = findSecretFiles(containers)
 	volByKey := map[string]*l4Volume{}
 	for i := range containers {
 		ct := &containers[i]
 		for _, mnt := range ct.Mounts {
+			isSecret := plan.secretFile(ct.Name, mnt.Dest) != nil
 			subj, dumpPath, subDir, ok := coveringSubject(mnt.Source, subjects)
+			if !ok && isSecret {
+				continue // reported with the secret files
+			}
 			if !ok {
 				plan.Notes = append(plan.Notes, fmt.Sprintf(
 					"%s: mount %s (%s) has no confirmed backup mapping, starting from image defaults",
@@ -748,6 +766,7 @@ func buildL4Plan(base string, members []store.Entity, deps map[string][]string, 
 				vol = &l4Volume{
 					Name:  fmt.Sprintf("%s-v%d", base, len(plan.Volumes)),
 					Index: len(plan.Volumes), Subject: subj, DumpPath: dumpPath, SubDir: subDir,
+					secretFile: isSecret,
 				}
 				volByKey[key] = vol
 				plan.Volumes = append(plan.Volumes, vol)
@@ -759,6 +778,7 @@ func buildL4Plan(base string, members []store.Entity, deps map[string][]string, 
 		}
 	}
 
+	plan.markMissingSecretFiles()
 	plan.Containers = bootOrder(containers, orderHint)
 	return plan, nil
 }
@@ -1229,6 +1249,13 @@ func (e *Engine) resolveRestores(ctx context.Context, plan *l4Plan, rc *runConte
 			return failf(FailRepoUnreachable, "credentials: %v", err)
 		}
 		head, err := runner.DumpHead(ctx, *repo, snapID, vol.DumpPath, 512)
+		if vol.secretFile && (err != nil || !isTarHeader(head)) {
+			vol.dropped = true
+			if vol.content, err = readSecretFile(ctx, runner, *repo, snapID, vol.DumpPath); err != nil {
+				return failf(FailRestore, "read %s from snapshot %s: %v", vol.DumpPath, snapID, err)
+			}
+			continue
+		}
 		if err != nil {
 			return failf(FailRestore, "read %s from snapshot %s: %v", vol.DumpPath, snapID, err)
 		}
@@ -1238,6 +1265,7 @@ func (e *Engine) resolveRestores(ctx context.Context, plan *l4Plan, rc *runConte
 				vol.DumpPath, nil)
 		}
 	}
+	plan.markMissingSecretFiles()
 	return nil
 }
 
@@ -1881,7 +1909,7 @@ func (e *Engine) runL4Checks(ctx context.Context, docker *DockerRunner, utilID s
 			detail := fmt.Sprintf("GET http://%s:%d%s expect %d", target.Name, port, check.HTTP.Path, check.HTTP.ExpectStatus)
 			outcome := fmt.Sprintf("status %d", status)
 			if err != nil {
-				outcome = truncate(out, 200)
+				outcome = docker.clip(out, 200)
 			}
 			var stepErr error
 			if !ok {

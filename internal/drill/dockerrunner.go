@@ -44,6 +44,7 @@ type DockerRunner struct {
 	cli     *client.Client
 	name    string                 // the runner's name in the settings, if any
 	refused atomic.Pointer[string] // see noteRefusal
+	scrub   func(string) string    // removes the run's secrets from a text, nil without one
 }
 
 func NewDockerRunner(host string) (*DockerRunner, error) {
@@ -390,10 +391,47 @@ func (r *DockerRunner) LogsTail(ctx context.Context, containerID string, lines s
 		return ""
 	}
 	defer rc.Close()
-	var buf bytes.Buffer
-	_, _ = stdcopy.StdCopy(&buf, &buf, io.LimitReader(rc, 64<<10))
-	return cleanPGLog(buf.String())
+	// Whole lines only: the other stream must not split a secret.
+	var buf strings.Builder
+	stdout, stderr := &wholeLines{out: &buf}, &wholeLines{out: &buf}
+	_, _ = stdcopy.StdCopy(stdout, stderr, io.LimitReader(rc, 64<<10))
+	buf.Write(stdout.rest)
+	if len(stdout.rest) > 0 && len(stderr.rest) > 0 {
+		buf.WriteByte('\n')
+	}
+	buf.Write(stderr.rest)
+	return r.scrubbed(cleanPGLog(buf.String()))
 }
+
+// wholeLines passes what is written to it on by whole lines, and keeps the
+// rest.
+type wholeLines struct {
+	out  io.Writer
+	rest []byte
+}
+
+func (w *wholeLines) Write(p []byte) (int, error) {
+	w.rest = append(w.rest, p...)
+	if i := bytes.LastIndexByte(w.rest, '\n'); i >= 0 {
+		if _, err := w.out.Write(w.rest[:i+1]); err != nil {
+			return 0, err
+		}
+		w.rest = w.rest[i+1:]
+	}
+	return len(p), nil
+}
+
+// scrubbed returns text without the run's secrets. Call it before text is
+// cut: a part of a secret is not recognised.
+func (r *DockerRunner) scrubbed(text string) string {
+	if r.scrub == nil {
+		return text
+	}
+	return r.scrub(text)
+}
+
+// clip cuts text to n bytes once it is scrubbed.
+func (r *DockerRunner) clip(text string, n int) string { return truncate(r.scrubbed(text), n) }
 
 // RemoveContainer force-removes one drill container together with the
 // anonymous volumes Docker created for its image's VOLUME paths. Named

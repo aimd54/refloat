@@ -83,6 +83,24 @@ func TestFillFromRunReadsTheClosureReport(t *testing.T) {
 	}
 }
 
+// TestMissingSecretFileIsNotBackedUp: the folder of a secret file is in a
+// snapshot, but the file is not.
+func TestMissingSecretFileIsNotBackedUp(t *testing.T) {
+	res := newResult("lab")
+	res.Mounts = []MountCoverage{
+		{Container: "db", Dest: "/run/secrets/pw", Source: "/srv/lab/pw.txt", Covered: true, Path: "/srv/lab/pw.txt"},
+		{Container: "db", Dest: "/dumps", Source: "/srv/lab/dumps", Covered: true, Path: "/srv/lab/dumps"},
+	}
+	res.fillFromRun(&store.DrillRun{Status: "passed", Metrics: json.RawMessage(`{"secret_files_missing":["db /run/secrets/pw"]}`)}, false)
+	for _, want := range []string{
+		"Mounts (1 of 2 backed up)\n", "  NO BACKUP  db /run/secrets/pw (/srv/lab/pw.txt)\n", "  backed up  db /dumps <- /srv/lab/dumps\n",
+	} {
+		if got := res.text(); !strings.Contains(got, want) {
+			t.Errorf("report lacks %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestResultTextPassed(t *testing.T) {
 	res := newResult("lab")
 	res.Verdict, res.DrillMS, res.TotalMS = "passed", 83_000, 95_400

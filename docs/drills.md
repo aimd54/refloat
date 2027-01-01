@@ -126,10 +126,11 @@ A dump of one database usually does not name it, so L4 loads it into the
 database that the server's environment names: `MARIADB_DATABASE` or
 `MYSQL_DATABASE`, or the file that `MARIADB_DATABASE_FILE` or
 `MYSQL_DATABASE_FILE` points to. That file has to be in the sandbox: a
-Compose secret, or any other file mounted on its own, is not restored, and
-the server does not start without it. The drill then fails and names the
-variable. Set the name itself in the Compose file, since it is not a
-secret, or keep the file in a backed-up folder and mount that folder.
+file mounted on its own is restored only when it holds a password or
+another secret, not a name, and the server does not start without it.
+The drill then fails and names the variable. Set the name itself in the
+Compose file, since it is not a secret, or keep the file in a backed-up
+folder and mount that folder.
 
 The transcript records an `auth` step for each relaxed server, and the
 run's metrics list them under `db_auth_relaxed`. Why this is safe inside
@@ -156,22 +157,59 @@ A dump can also name a role itself, in a row-level security policy for
 example. When `pg_restore` stops with an error over it, L3 and L4 fail with
 `restore_error` and name the role.
 
-### Files that hold a secret
-
-A variable such as `POSTGRES_PASSWORD_FILE` points to a file, usually a
-Compose secret, that is mounted on its own and not restored. When a
-container does not start for lack of it, the drill fails with
-`start_failure`, and the summary names the variable and the file. Refloat
-hides the value of a variable whose name looks like a secret's, path
-included, so such a container cannot be drilled even when the file is in a
-backup. With the plain variable (`POSTGRES_PASSWORD`), the drill uses a
-placeholder.
-
 Refusals of `pg_isready` and of clients inside the database container
 are ignored, because healthchecks and wait loops run without a real
 role. PostgreSQL 11 and older do not log which program connected: there
 the transcript lists the refused roles and the drill does not fail on
 them. A login that the app first attempts after the checks is not seen.
+
+### Files that hold a secret
+
+A variable such as `POSTGRES_PASSWORD_FILE` points to a file that holds the
+secret, usually a Compose secret. L4 puts a file at that path before the
+container starts
+([ADR-0008](adr/0008-placeholder-files-for-secrets-that-containers-read-from-a-file.md)):
+
+- When a mapped backup holds the file, the drill uses it, whether it is
+  mounted alone or with its folder.
+- Otherwise the file holds the placeholder that the plain variable
+  (`POSTGRES_PASSWORD`) would get. The closure report lists the file, since
+  a real restore needs it.
+
+A backup of a folder counts only when the container finds a file with
+content at the path, links followed as in the container. An empty file, a
+named pipe, an empty folder or a link that leads nowhere is replaced by the
+placeholder. The drill fails with `restore_error` when:
+
+- a folder with files in it stands at the path;
+- the file is larger than 1 MiB;
+- one container mounts a file of its own over a folder that another
+  container uses, and the two would see different content there. Mount the
+  secret outside the folder to drill such a stack.
+
+Containers that mount the same host file get the same content. The
+transcript has a `secret-file` step that says where each file comes from,
+and the metric `secret_files_missing` lists the files that hold a
+placeholder.
+
+A secret read from a backup is removed from the evidence and the summary,
+also when a program prints it escaped for JSON, a URL or base64. In a file
+of several lines, each line of 8 or more characters is removed too. A
+secret shorter than 4 characters stays, since removing it would garble
+ordinary text, and so does one shorter than about 8 characters inside
+base64 text.
+
+This needs the path, which Refloat records only when it is surely one: a
+plain absolute path that is a mount of the container, or lies inside one
+or inside `/run/secrets`. Any other value is hidden like a password. The
+drill then fails with `start_failure` when the container does not start
+without the file, and the summary names the variable. The same happens
+with an inventory recorded by an older version, until the next run of the
+Docker collector.
+
+Variables whose name does not look like a secret's, such as
+`POSTGRES_USER_FILE`, get no placeholder. Their file has to be in a
+restored folder, or the drill fails and names the variable and the file.
 
 ### What a pass rests on
 
@@ -224,9 +262,10 @@ answers its probes. It does **not** prove:
   from the image's defaults (the plan notes list it). The exception is the
   [data directory of a database](#where-a-database-keeps-its-data) that no
   dump replaces: it fails the drill. A mount whose snapshot path is a
-  single file is dropped (a `restore` step in the transcript says so). A
-  bind mount missing from the backup starts from the image's directory, so
-  an app running under a custom user may be unable to write to it.
+  single file is dropped (a `restore` step in the transcript says so),
+  unless it is a [secret file](#files-that-hold-a-secret). A bind mount
+  missing from the backup starts from the image's directory, so an app
+  running under a custom user may be unable to write to it.
 - **The outside world.** The sandbox has no egress: SMTP, OAuth/OIDC
   providers, object storage, license servers and other external
   services are unreachable.
@@ -308,7 +347,7 @@ database dump. A restore is only as fresh as its oldest part.
 
 | Kind | Severity | Raised when |
 |---|---|---|
-| `secret-required` | gap | A secret was redacted at collection time: an environment variable, or a value in an entrypoint, a command or a `CMD-SHELL` healthcheck (subject `<container> (entrypoint)`, `(cmd)` or `(healthcheck)`). No backup holds it, so the drill used a placeholder |
+| `secret-required` | gap | A secret was redacted at collection time: an environment variable, or a value in an entrypoint, a command or a `CMD-SHELL` healthcheck (subject `<container> (entrypoint)`, `(cmd)` or `(healthcheck)`). Or a container reads a secret from a file (see [Files that hold a secret](#files-that-hold-a-secret)). No backup holds it, so the drill used a placeholder |
 | `unbacked-mount` | gap (**blocker** for a PostgreSQL, MariaDB or MySQL data dir with no dump, info for one rebuilt from a dump) | No confirmed backup mapping covers a mount. Paths the new box provides itself (`/etc/localtime`, `/etc/timezone`, the docker socket, anything under `/proc`, `/sys`, `/dev`, `/run`, `/var/run`) are skipped |
 | `file-mount` | gap | The backup holds the mount as a single file; a volume cannot stand in for it, so the drill used the image default and a real restore copies it by hand |
 | `unpinned-image` | gap | The image was observed without a digest; on a new box the tag can pull a different version |

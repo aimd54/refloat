@@ -58,10 +58,14 @@ type Finding struct {
 	Fix      string   `json:"fix"`
 }
 
-// Secret is an environment variable whose value no backup contains.
+// Secret is an environment variable whose value no backup contains. With
+// File set, it is that file in the container, which Var points to when it is
+// not empty; Source is the file's host path, empty when unknown.
 type Secret struct {
 	Container string
 	Var       string
+	File      string
+	Source    string
 }
 
 // Mount is a container mount. Source is the host path (bind source or
@@ -168,6 +172,10 @@ func Build(in Input) Report {
 	}
 
 	for _, s := range in.Secrets {
+		if s.File != "" {
+			r.Findings = append(r.Findings, missingSecretFile(s))
+			continue
+		}
 		what := secretName(s.Var)
 		r.Findings = append(r.Findings, Finding{
 			Kind: KindSecretRequired, Severity: SeverityGap,
@@ -246,6 +254,24 @@ func Build(in Input) Report {
 
 	sortFindings(r.Findings)
 	return r
+}
+
+// missingSecretFile reports a secret that a container reads from a file.
+func missingSecretFile(s Secret) Finding {
+	f := Finding{Kind: KindSecretRequired, Severity: SeverityGap, Subject: s.Container + " " + cmp.Or(s.Var, s.File)}
+	named, source := "", ""
+	if s.Var != "" {
+		named = " (" + s.Var + ")"
+	}
+	backUp := ""
+	if s.Source != "" {
+		source = ", host path " + s.Source + ","
+		backUp = ", or add " + s.Source + " to an encrypted backup"
+	}
+	f.Detail = fmt.Sprintf("%s reads a secret from the file %s%s%s and no backup contains it: the drill put a placeholder there.",
+		s.Container, s.File, named, source)
+	f.Fix = fmt.Sprintf("Keep the content of %s in your password manager%s; a real restore must create the file again.", s.File, backUp)
+	return f
 }
 
 // timeRange returns the oldest and newest sources that carry a time.

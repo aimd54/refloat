@@ -69,7 +69,8 @@ Hard rails, enforced in the runner code and covered by tests:
 - production volumes are never referenced in any runner code path;
   restores land only in fresh `rf-drill-` volumes: L4 restores full
   mount data into them by streaming each snapshot directory through the
-  daemon, never mounting anything from the host
+  daemon, never mounting anything from the host. A secret file that no
+  restored volume holds is copied into the sandbox's own container
 - secrets recovered during a drill live in memory only and join the
   run's redaction set, as do the repository's credentials and a password
   in its address, so transcripts and evidence stay clean

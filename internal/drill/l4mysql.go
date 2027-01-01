@@ -415,7 +415,7 @@ func waitMySQLReady(ctx context.Context, docker *DockerRunner, ctID, flavor stri
 			return err
 		}
 		if state == "exited" || state == "dead" {
-			return fmt.Errorf("container %s (%s)", state, truncate(docker.LogsTail(ctx, ctID, "10"), 400))
+			return fmt.Errorf("container %s (%s)", state, docker.clip(docker.LogsTail(ctx, ctID, "10"), 400))
 		}
 		if mysqlServerUp(ctx, docker, ctID, flavor) {
 			return nil
@@ -442,7 +442,7 @@ func relaxMySQLAfterDump(ctx context.Context, docker *DockerRunner, ctID, flavor
 	}
 	if code == 0 || !strings.Contains(out, "ERROR 1045 ") {
 		return fmt.Errorf("%s is not refused after its removal (exit %d: %s; drop: %s)", drillDBUser, code,
-			truncate(strings.TrimSpace(out), 200), truncate(strings.TrimSpace(dropOut), 200))
+			docker.clip(strings.TrimSpace(out), 200), docker.clip(strings.TrimSpace(dropOut), 200))
 	}
 	if err := docker.RestartContainer(ctx, ctID); err != nil {
 		return fmt.Errorf("restart after the dump: %w", err)
@@ -460,7 +460,7 @@ func countMySQLTables(ctx context.Context, docker *DockerRunner, ctID, flavor st
 			" AND table_schema NOT IN ('mysql','information_schema','performance_schema','sys')"}, nil)
 	out = strings.TrimSpace(out)
 	if err != nil || code != 0 {
-		return 0, fmt.Errorf("count tables: exit %d: %v (%s)", code, err, truncate(out, 200))
+		return 0, fmt.Errorf("count tables: exit %d: %v (%s)", code, err, docker.clip(out, 200))
 	}
 	// Exec merges stderr into out: a warning may precede the row.
 	n, err := strconv.Atoi(out[strings.LastIndex(out, "\n")+1:])

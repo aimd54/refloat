@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,6 +57,7 @@ func (r *Result) fillFromRun(run *store.DrillRun, keep bool) {
 	if len(run.Metrics) > 0 {
 		r.Metrics = run.Metrics
 	}
+	r.uncoverSecretFiles()
 	if run.EvidencePath == "" {
 		return
 	}
@@ -67,6 +69,20 @@ func (r *Result) fillFromRun(run *store.DrillRun, keep bool) {
 	}
 	if keep {
 		r.Evidence = run.EvidencePath
+	}
+}
+
+// uncoverSecretFiles corrects the mounts of secret files that the drill did
+// not find in the snapshot of the folder they are in.
+func (r *Result) uncoverSecretFiles() {
+	var metrics struct {
+		Missing []string `json:"secret_files_missing"`
+	}
+	_ = json.Unmarshal(r.Metrics, &metrics)
+	for i, m := range r.Mounts {
+		if slices.Contains(metrics.Missing, m.Container+" "+m.Dest) {
+			r.Mounts[i].Covered, r.Mounts[i].Path = false, ""
+		}
 	}
 }
 

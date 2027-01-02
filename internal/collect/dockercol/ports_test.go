@@ -20,6 +20,7 @@ import (
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
+	"github.com/aimd54/refloat/internal/dockertest"
 	"github.com/aimd54/refloat/internal/graph"
 	"github.com/aimd54/refloat/internal/store"
 )
@@ -91,12 +92,8 @@ func TestCollectorSameInEveryState(t *testing.T) {
 	if _, err := cli.Ping(ctx, client.PingOptions{}); err != nil {
 		t.Skipf("docker daemon unreachable: %v", err)
 	}
-	pull, err := cli.ImagePull(ctx, statesImage, client.ImagePullOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := pull.Wait(ctx); err != nil {
-		t.Fatal(err)
+	if err := dockertest.Pull(ctx, cli, statesImage); err != nil {
+		t.Fatalf("pull %s: %v", statesImage, err)
 	}
 
 	const project = "rf-states"

@@ -23,6 +23,7 @@ import (
 
 	"github.com/aimd54/refloat/internal/backup"
 	"github.com/aimd54/refloat/internal/closure"
+	"github.com/aimd54/refloat/internal/dockertest"
 	"github.com/aimd54/refloat/internal/drill"
 	"github.com/aimd54/refloat/internal/restic"
 )
@@ -80,14 +81,9 @@ func e2eStack(t *testing.T, cli *client.Client, project, lab string, adjust ...f
 	t.Helper()
 	ctx := context.Background()
 	for _, ref := range []string{e2eNginxImage, drill.DefaultPostgresImage} {
-		rc, err := cli.ImagePull(ctx, ref, client.ImagePullOptions{})
-		if err != nil {
+		if err := dockertest.Pull(ctx, cli, ref); err != nil {
 			t.Fatalf("pull %s: %v", ref, err)
 		}
-		if err := rc.Wait(ctx); err != nil {
-			t.Fatalf("pull %s: %v", ref, err)
-		}
-		rc.Close()
 	}
 	labels := func(service string, extra map[string]string) map[string]string {
 		l := map[string]string{
